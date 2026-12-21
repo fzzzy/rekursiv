@@ -13,7 +13,14 @@
 //!   - DDR3 0x0C00_0000..0x1BFF_FFFF (up to 256 MiB):
 //!       `REKURSIV.IMG` backing store served in RAM via `disk_firmware::store::Store`!
 //!   - M_AXI_GP0 0x4000_0000: `ps_bridge.sv` control/boot/mailbox/HID registers.
-//!   - Zynq UART0 0xE000_0000: console log + simple interactive key/mouse bridge.
+//!   - Zynq UART0 0xE000_0000: console log + line-based HID protocol:
+//!       M <dx> <dy>        relative mouse move (signed integers; steps workstation.sv)
+//!       W <x> <y>          absolute warp (home to 0,0 via -640,-480 then step +x,+y)
+//!       K <code> <0|1>     key/button event (code 0..255; 130=Red/L, 129=Yellow/M, 128=Blue/R)
+//!       D <ms>             delay N milliseconds (keeps servicing OBJEKT store!)
+//!       P                  ping -> replies "OK\n"
+//!       S                  status -> replies "ST <status> <served> <x> <y>\n"
+//!       All other commands reply "OK\n" (or "ERR\n") after completing so host scripts stay synchronized.
 #![no_std]
 #![no_main]
 
@@ -27,11 +34,8 @@ global_asm!(
     ".section .text.start",
     ".global _start",
     "_start:",
-    // Disable IRQ/FIQ, stay in SVC mode
     "    cpsid if",
-    // Set stack pointer
     "    ldr sp, =_stack_top",
-    // Clear .bss
     "    ldr r0, =_bss_start",
     "    ldr r1, =_bss_end",
     "    mov r2, #0",
@@ -56,11 +60,17 @@ fn panic(_info: &PanicInfo) -> ! {
 // Hardware register bases
 const PL_BASE: usize = 0x4000_0000;
 const UART0_BASE: usize = 0xE000_0000;
+// ARM Global Timer (64-bit, runs at CPU_3x2x = 325 MHz on 650 MHz Arty Z7-20)
+const GTIMER_BASE: usize = 0xF8F0_0200;
+const GTIMER_TICKS_PER_MS: u64 = 325_000;
 
 // DDR3 memory layout
 const BOOT_HDR_ADDR: usize = 0x0200_0000;
 const BOOT_MAGIC: u32 = 0x524B_424F; // "RKBO"
 const STORE_DDR_BASE: usize = 0x0C00_0000;
+
+const SCREEN_W: i32 = 640;
+const SCREEN_H: i32 = 480;
 
 #[inline(always)]
 fn reg_read(addr: usize) -> u32 {
@@ -72,8 +82,24 @@ fn reg_write(addr: usize, val: u32) {
     unsafe { write_volatile(addr as *mut u32, val) }
 }
 
+fn gtimer_init() {
+    // Enable ARM Global Timer (bit 0)
+    reg_write(GTIMER_BASE + 0x08, 1);
+}
+
+fn gtimer_now() -> u64 {
+    loop {
+        let hi1 = reg_read(GTIMER_BASE + 0x04);
+        let lo = reg_read(GTIMER_BASE + 0x00);
+        let hi2 = reg_read(GTIMER_BASE + 0x04);
+        if hi1 == hi2 {
+            return (u64::from(hi1) << 32) | u64::from(lo);
+        }
+    }
+}
+
 // ---------------------------------------------------------------------------
-// Zynq PS UART0 (115200 8N1, already configured by ps7_init.tcl on Arty Z7)
+// Zynq PS UART0 (115200 8N1, configured by ps7_init.tcl on Arty Z7)
 // ---------------------------------------------------------------------------
 const UART_SR: usize = UART0_BASE + 0x2C;
 const UART_FIFO: usize = UART0_BASE + 0x30;
@@ -87,9 +113,6 @@ fn uart_putc(b: u8) {
 
 fn uart_puts(s: &str) {
     for &b in s.as_bytes() {
-        if b == b'\n' {
-            uart_putc(b'\r');
-        }
         uart_putc(b);
     }
 }
@@ -127,7 +150,6 @@ fn pl_set_reset(assert: bool) {
 fn pl_send_boot_record(rec: u64) {
     reg_write(PL_BASE + 0x04, rec as u32);
     reg_write(PL_BASE + 0x08, (rec >> 32) as u32);
-    // Wait for boot_pending (bit 4) to clear
     while (pl_status() & (1 << 4)) != 0 {}
 }
 
@@ -166,6 +188,23 @@ fn hid_send_key(code: u8, down: bool) {
     reg_write(PL_BASE + 0x60, (code as u32) | (if down { 1 << 8 } else { 0 }));
 }
 
+fn hid_mouse_step(dx_step: bool, x_neg: bool, dy_step: bool, y_neg: bool) {
+    let mut v = 0u32;
+    if dx_step {
+        v |= 1 << 0;
+    }
+    if x_neg {
+        v |= 1 << 1;
+    }
+    if dy_step {
+        v |= 1 << 2;
+    }
+    if y_neg {
+        v |= 1 << 3;
+    }
+    reg_write(PL_BASE + 0x64, v);
+}
+
 // ---------------------------------------------------------------------------
 // DDR3-backed Disk implementation for REKURSIV.IMG
 // ---------------------------------------------------------------------------
@@ -198,49 +237,242 @@ impl Disk for RamDisk {
     }
 }
 
+struct HostState {
+    store: Option<Store<RamDisk>>,
+    served: u32,
+    mouse_x: i32,
+    mouse_y: i32,
+}
+
+impl HostState {
+    fn poll_store(&mut self) {
+        if let Some(ref mut st) = self.store {
+            let sb = st.superblock();
+            host_display(4, sb.generation);
+            host_display(5, sb.log_head);
+        }
+        if let Some(req) = mb_request() {
+            let reply = if let Some(ref mut st) = self.store {
+                st.request(req)
+            } else {
+                Reply {
+                    status: status::SERVICE_ERROR,
+                    ..Reply::default()
+                }
+            };
+            mb_respond(&reply);
+            self.served = self.served.wrapping_add(1);
+            host_display(6, self.served);
+            host_display(
+                7,
+                (u32::from(req.op) << 28) | ((req.reference as u32) & 0x0FFF_FFFF),
+            );
+        }
+    }
+
+    /// Wait `ms` milliseconds while continuously servicing OBJEKT backing-store requests.
+    fn delay_ms(&mut self, ms: u32) {
+        let start = gtimer_now();
+        let target = u64::from(ms) * GTIMER_TICKS_PER_MS;
+        while gtimer_now().wrapping_sub(start) < target {
+            self.poll_store();
+        }
+    }
+
+    /// Step the hardware pointer by (dx, dy), pacing slightly so PL clk_cpu (21 MHz)
+    /// sees every step cleanly and keeps serving OBJEKT during long moves.
+    fn move_rel(&mut self, dx: i32, dy: i32) {
+        let x_neg = dx < 0;
+        let y_neg = dy < 0;
+        let mut rx = if dx < 0 { -dx } else { dx };
+        let mut ry = if dy < 0 { -dy } else { dy };
+        while rx > 0 || ry > 0 {
+            let sx = rx > 0;
+            let sy = ry > 0;
+            hid_mouse_step(sx, x_neg, sy, y_neg);
+            if sx {
+                rx -= 1;
+                self.mouse_x = (self.mouse_x + if x_neg { -1 } else { 1 }).clamp(0, SCREEN_W - 1);
+            }
+            if sy {
+                ry -= 1;
+                self.mouse_y = (self.mouse_y + if y_neg { -1 } else { 1 }).clamp(0, SCREEN_H - 1);
+            }
+            // Wait ~1 us (~21 PL cycles) so each AXI write lands on a distinct clk_cpu edge
+            let t0 = gtimer_now();
+            while gtimer_now().wrapping_sub(t0) < 325 {
+                self.poll_store();
+            }
+        }
+    }
+
+    /// Warp reliably to absolute (x, y) by homing to (0,0) first, then stepping to (x,y).
+    /// This stays accurate even if Smalltalk itself moved the cursor via Primitive 91!
+    fn warp_abs(&mut self, x: i32, y: i32) {
+        let tx = x.clamp(0, SCREEN_W - 1);
+        let ty = y.clamp(0, SCREEN_H - 1);
+        // Slam to top-left (0, 0) cleanly against workstation.sv's 0-clamp
+        let mut rem = SCREEN_W;
+        while rem > 0 {
+            hid_mouse_step(true, true, rem <= SCREEN_H, true);
+            rem -= 1;
+            let t0 = gtimer_now();
+            while gtimer_now().wrapping_sub(t0) < 325 {
+                self.poll_store();
+            }
+        }
+        self.mouse_x = 0;
+        self.mouse_y = 0;
+        self.move_rel(tx, ty);
+    }
+}
+
+fn parse_i32(tok: &[u8]) -> Option<i32> {
+    if tok.is_empty() {
+        return None;
+    }
+    let (neg, digits) = if tok[0] == b'-' {
+        (true, &tok[1..])
+    } else if tok[0] == b'+' {
+        (false, &tok[1..])
+    } else {
+        (false, tok)
+    };
+    if digits.is_empty() {
+        return None;
+    }
+    let mut acc: i32 = 0;
+    for &b in digits {
+        if !b.is_ascii_digit() {
+            return None;
+        }
+        acc = acc.checked_mul(10)?.checked_add((b - b'0') as i32)?;
+    }
+    Some(if neg { -acc } else { acc })
+}
+
+fn handle_uart_line(state: &mut HostState, line: &[u8]) {
+    // Split up to 4 whitespace-separated tokens
+    let mut toks: [&[u8]; 4] = [&[]; 4];
+    let mut ntok = 0usize;
+    let mut i = 0usize;
+    while i < line.len() && ntok < 4 {
+        while i < line.len() && (line[i] == b' ' || line[i] == b'\t') {
+            i += 1;
+        }
+        if i >= line.len() {
+            break;
+        }
+        let start = i;
+        while i < line.len() && line[i] != b' ' && line[i] != b'\t' {
+            i += 1;
+        }
+        toks[ntok] = &line[start..i];
+        ntok += 1;
+    }
+    if ntok == 0 {
+        return;
+    }
+
+    match toks[0] {
+        b"P" => {
+            uart_puts("OK\n");
+        }
+        b"S" => {
+            uart_puts("ST ");
+            uart_put_hex(pl_status());
+            uart_puts(" ");
+            uart_put_hex(state.served);
+            uart_puts(" ");
+            uart_put_hex(state.mouse_x as u32);
+            uart_puts(" ");
+            uart_put_hex(state.mouse_y as u32);
+            uart_puts("\n");
+        }
+        b"M" if ntok >= 3 => {
+            if let (Some(dx), Some(dy)) = (parse_i32(toks[1]), parse_i32(toks[2])) {
+                state.move_rel(dx, dy);
+                uart_puts("OK\n");
+            } else {
+                uart_puts("ERR bad M args\n");
+            }
+        }
+        b"W" if ntok >= 3 => {
+            if let (Some(x), Some(y)) = (parse_i32(toks[1]), parse_i32(toks[2])) {
+                state.warp_abs(x, y);
+                uart_puts("OK\n");
+            } else {
+                uart_puts("ERR bad W args\n");
+            }
+        }
+        b"K" if ntok >= 3 => {
+            if let (Some(code), Some(down)) = (parse_i32(toks[1]), parse_i32(toks[2])) {
+                if (0..=255).contains(&code) {
+                    hid_send_key(code as u8, down != 0);
+                    uart_puts("OK\n");
+                } else {
+                    uart_puts("ERR bad key code\n");
+                }
+            } else {
+                uart_puts("ERR bad K args\n");
+            }
+        }
+        b"D" if ntok >= 2 => {
+            if let Some(ms) = parse_i32(toks[1]) {
+                if ms > 0 {
+                    state.delay_ms(ms as u32);
+                }
+                uart_puts("OK\n");
+            } else {
+                uart_puts("ERR bad D arg\n");
+            }
+        }
+        _ => {
+            uart_puts("ERR unknown cmd\n");
+        }
+    }
+}
+
 #[no_mangle]
 pub extern "C" fn main() -> ! {
-    uart_puts("\n=== Rekursiv Arty Z7-20 PS7 Host ===\n");
+    gtimer_init();
+    uart_puts("\r\n=== Rekursiv Arty Z7-20 PS7 Host ===\r\n");
     let magic = reg_read(PL_BASE + 0x14);
     let build = reg_read(PL_BASE + 0x0C);
     uart_puts("PL MAGIC = 0x");
     uart_put_hex(magic);
     uart_puts("  BUILD = 0x");
     uart_put_hex(build);
-    uart_puts("\n");
+    uart_puts("\r\n");
 
     host_display(0, 0x524B_5A37); // "RKZ7"
     host_display(1, build);
 
-    // Inspect boot header in DDR3
     let hdr_magic = reg_read(BOOT_HDR_ADDR);
     let rec_count = reg_read(BOOT_HDR_ADDR + 4);
     let store_sectors = reg_read(BOOT_HDR_ADDR + 8);
     host_display(2, store_sectors);
 
     if hdr_magic != BOOT_MAGIC {
-        uart_puts("No RKBO boot header at 0x02000000 (got 0x");
-        uart_put_hex(hdr_magic);
-        uart_puts(")\n");
+        uart_puts("No RKBO boot header\r\n");
         host_display(0, 0xE000_0001);
         loop {}
     }
 
-    // Open DDR3 backing store if present
-    let mut store: Option<Store<RamDisk>> = if store_sectors > 0 {
+    let store: Option<Store<RamDisk>> = if store_sectors > 0 {
         let disk = RamDisk {
             base: STORE_DDR_BASE,
             sectors: store_sectors,
         };
         match Store::open(disk) {
             Ok(s) => {
-                uart_puts("Opened DDR3 REKURSIV.IMG store\n");
+                uart_puts("Opened DDR3 REKURSIV.IMG store\r\n");
                 Some(s)
             }
             Err(e) => {
                 uart_puts("Store::open failed: 0x");
                 uart_put_hex(e as u32);
-                uart_puts("\n");
+                uart_puts("\r\n");
                 host_display(0, 0xE300_0000 | (e as u32));
                 None
             }
@@ -249,18 +481,12 @@ pub extern "C" fn main() -> ! {
         None
     };
 
-    // Release Rekursiv core from soft reset
     pl_set_reset(true);
     for _ in 0..1024 {
         core::hint::spin_loop();
     }
     pl_set_reset(false);
-    // Wait until LOGIK reports halted & ready for boot records
     while (pl_status() & 1) == 0 {}
-
-    uart_puts("Streaming boot records: 0x");
-    uart_put_hex(rec_count);
-    uart_puts("\n");
 
     let mut sent = 0u32;
     let rec_base = (BOOT_HDR_ADDR + 16) as *const u32;
@@ -278,36 +504,30 @@ pub extern "C" fn main() -> ! {
         }
     }
     host_display(3, sent);
-    uart_puts("Booted! Status = 0x");
-    uart_put_hex(pl_status());
-    uart_puts("\n");
+    uart_puts("READY\n");
 
-    // Main service loop: serve OBJEKT backing-store requests & forward UART keys
-    let mut served = 0u32;
+    let mut state = HostState {
+        store,
+        served: 0,
+        mouse_x: 0,
+        mouse_y: 0,
+    };
+
+    let mut line_buf = [0u8; 64];
+    let mut line_len = 0usize;
+
     loop {
-        if let Some(ref mut st) = store {
-            let sb = st.superblock();
-            host_display(4, sb.generation);
-            host_display(5, sb.log_head);
-        }
-        if let Some(req) = mb_request() {
-            let reply = if let Some(ref mut st) = store {
-                st.request(req)
-            } else {
-                Reply {
-                    status: status::SERVICE_ERROR,
-                    ..Reply::default()
+        state.poll_store();
+        while let Some(ch) = uart_try_getc() {
+            if ch == b'\n' || ch == b'\r' {
+                if line_len > 0 {
+                    handle_uart_line(&mut state, &line_buf[..line_len]);
+                    line_len = 0;
                 }
-            };
-            mb_respond(&reply);
-            served = served.wrapping_add(1);
-            host_display(6, served);
-            host_display(7, (u32::from(req.op) << 28) | ((req.reference as u32) & 0x0FFF_FFFF));
-        }
-        // Simple UART -> keyboard injection for quick interactive tests
-        if let Some(ch) = uart_try_getc() {
-            hid_send_key(ch, true);
-            hid_send_key(ch, false);
+            } else if line_len < line_buf.len() {
+                line_buf[line_len] = ch;
+                line_len += 1;
+            }
         }
     }
 }
