@@ -98,9 +98,17 @@ fn run(bytes: &[u8], literals: &[u16], temps: &[u16]) -> Result<(Vec<Boundary>, 
 }
 
 fn run_source(source: source::Image, force_collection: bool) -> Result<(Vec<Boundary>, u32, u16)> {
+    run_dispatch(source, force_collection, interpreter::Dispatch::Object)
+}
+
+fn run_dispatch(
+    source: source::Image,
+    force_collection: bool,
+    dispatch: interpreter::Dispatch<'_>,
+) -> Result<(Vec<Boundary>, u32, u16)> {
     let converted = target::Image::convert(&source, &[CONTEXT])?;
     converted.verify_against(&source)?;
-    let assembly = interpreter::assemble(layout::reference(CONTEXT)?)?;
+    let assembly = interpreter::assemble_with(layout::reference(CONTEXT)?, dispatch)?;
     let cycle = assembly.symbols["cycle"] as u16;
     let mut program = Program::from_assembly(&assembly)?;
     if force_collection {
@@ -597,4 +605,33 @@ fn stops(source: source::Image) -> Result<String> {
             Ok(text[text.find(fault).unwrap()..].to_string())
         }
     }
+}
+
+#[test]
+fn guarded_nam_dispatch_accepts_hits_and_stale_entries() -> Result<()> {
+    use interpreter::Dispatch;
+    let bytes = [137, 104, 112, 0, 135, 16, 124];
+    let expected = run(&bytes, &[], &[1])?;
+    let words = rekursiv_model::processor::NAM_WORDS;
+    let image = fixture(&bytes, &[], &[1]);
+    for profile in [
+        Dispatch::Fixed {
+            words,
+            first_ip: 3,
+            bytes: &bytes,
+        },
+        Dispatch::Fixed {
+            words,
+            first_ip: 3,
+            bytes: &[119, 118, 177, 124],
+        },
+        Dispatch::Demand { words },
+    ] {
+        if words < 512 {
+            assert!(interpreter::assemble_with(layout::reference(CONTEXT)?, profile).is_err());
+        } else {
+            assert_eq!(run_dispatch(image.clone(), true, profile)?, expected);
+        }
+    }
+    Ok(())
 }

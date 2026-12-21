@@ -51,15 +51,74 @@ pub const COLLECTOR_ENTRY: u16 = 8064;
 /// converted. Loading must finish while the processor is halted. The context
 /// is both an explicit boot root and, after start, a tagged value register.
 pub fn assemble(active_context: Word) -> Result<text::Assembly> {
+    assemble_with(active_context, Dispatch::Object)
+}
+
+#[derive(Clone, Copy, Debug)]
+pub enum Dispatch<'a> {
+    Object,
+    /// Preload the bytecodes of one method, including operand bytes.
+    Fixed {
+        words: usize,
+        first_ip: usize,
+        bytes: &'a [u8],
+    },
+    Demand {
+        words: usize,
+    },
+}
+
+pub fn assemble_with(active_context: Word, dispatch: Dispatch<'_>) -> Result<text::Assembly> {
     if !active_context.is_reference() {
         return Err(Error("active context must be a stored object".into()));
     }
+    let mut constants = vec![("ACTIVE_CONTEXT", active_context.bits() as i64)];
+    let mut common = std::borrow::Cow::Borrowed(COMMON_SOURCE);
+    if let Dispatch::Fixed { words, .. } | Dispatch::Demand { words } = dispatch {
+        if !words.is_power_of_two() || !(512..=4096).contains(&words) {
+            return Err(Error("method window requires 512 to 4096 NAM words".into()));
+        }
+        // Use a power of two window above the normal 256 dispatch entries.
+        let mask = words / 2 - 1;
+        let mut entries = vec![None; mask + 1];
+        if let Dispatch::Fixed {
+            first_ip, bytes, ..
+        } = dispatch
+        {
+            if bytes.len() > entries.len() {
+                return Err(Error("method exceeds NAM window".into()));
+            }
+            for (i, &byte) in bytes.iter().enumerate() {
+                entries[(first_ip + i + 1) & mask] = Some(byte);
+            }
+        }
+        constants.push(("WINDOW_MASK", mask as i64));
+        constants.push((
+            "DEMAND",
+            i64::from(matches!(dispatch, Dispatch::Demand { .. })),
+        ));
+        let (before, fallback) = COMMON_SOURCE
+            .split_once("\ndecoded:\n")
+            .ok_or_else(|| Error("missing bytecode dispatch point".into()))?;
+        let window = include_str!("../../../microcode/smalltalk/nam.uc");
+        let mut source = format!("{before}\ndecoded:\n{window}\n{fallback}");
+        for (n, byte) in entries.iter().enumerate() {
+            // Invalid slots use a guard outside the byte range.
+            source.push_str(&format!(
+                "\n.nam {}, {}, {}",
+                256 + n,
+                byte.unwrap_or(0),
+                byte.map_or(256, u16::from)
+            ));
+        }
+        common = std::borrow::Cow::Owned(source);
+    }
     let assembly = text::assemble(
         &format!(
-            "{SOURCE}\n{COMMON_SOURCE}\n{DISPATCH_SOURCE}\n{SENDS_SOURCE}\n{BLOCKS_SOURCE}\n{MESSAGES_SOURCE}\n{PRIMITIVES_SOURCE}\n{INTEGERS_SOURCE}\n{INDEXED_SOURCE}\n{STORAGE_SOURCE}\n{PERFORM_SOURCE}\n{SCHEDULER_SOURCE}\n{EVENTS_SOURCE}\n{CLOCKS_SOURCE}\n{SYSTEM_SOURCE}\n{LOWSPACE_SOURCE}\n{INPUT_SOURCE}\n{BITMAPS_SOURCE}\n{DISK_SOURCE}\n{STREAMS_SOURCE}\n{FLOATS_SOURCE}\n{IDENTITIES_SOURCE}\n{BITBLT_SOURCE}"
+            "{SOURCE}\n{common}\n{DISPATCH_SOURCE}\n{SENDS_SOURCE}\n{BLOCKS_SOURCE}\n{MESSAGES_SOURCE}\n{PRIMITIVES_SOURCE}\n{INTEGERS_SOURCE}\n{INDEXED_SOURCE}\n{STORAGE_SOURCE}\n{PERFORM_SOURCE}\n{SCHEDULER_SOURCE}\n{EVENTS_SOURCE}\n{CLOCKS_SOURCE}\n{SYSTEM_SOURCE}\n{LOWSPACE_SOURCE}\n{INPUT_SOURCE}\n{BITMAPS_SOURCE}\n{DISK_SOURCE}\n{STREAMS_SOURCE}\n{FLOATS_SOURCE}\n{IDENTITIES_SOURCE}\n{BITBLT_SOURCE}"
         ),
         0,
-        &[("ACTIVE_CONTEXT", active_context.bits() as i64)],
+        &constants,
     )
     .map_err(|e| Error(format!("Smalltalk microcode: {e}")))?;
     if assembly.code.keys().any(|&pc| pc >= COLLECTOR_ENTRY) {

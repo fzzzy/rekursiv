@@ -153,3 +153,36 @@ overwrites and fetches the last NAM word. Tested configurations include
 256/32, 1024/64, 2048/32 and 4096/128. The simulation wrapper requests
 combinational debug reads so it can inspect all stack slots between
 edges. The board uses a registered monitor port shared with root reads.
+
+## Method bytes in NAM
+
+With REKURSIV_NAM_WORDS=1024, set REKURSIV_PROFILE to a decimal
+CompiledMethod oop (5164 in this image), demand, or object (default).
+The same choice applies to the board boot generator. A window above
+the dispatch table holds a predecoded opcode and its byte guard per
+slot. The fixed profile preloads one whole method, including its
+operands. Demand fills one byte on a miss with eight extra instructions
+including WRNAM. The window uses half the configured NAM for cheap
+power-of-two indexing. It needs at least 512 total words.
+
+The key is the low guest IP bits plus the live byte. Equal opcodes at
+the same offset can share a slot between methods. A tag check against
+the live object stream on every fetch preserves faults and detects
+edits, identity exchange and replacement even across suspended callers.
+No method identity, object reference or lookup result lives in the window.
+Operand bytes, including branch and send extensions, still come from the
+stream. Specializing a multibyte instruction would require validating
+each of those bytes as well. Hits reuse the normal operand table and
+map in parallel. Cache flush and primitive fallback need no new state.
+
+| Profile | Hits | Misses | Mutator instructions | Estimated cycles/bytecode |
+| --- | ---: | ---: | ---: | ---: |
+| Object | — | — | 84,280,738 | 200.571 |
+| Fixed | 93,405 | 1,106,595 | 94,800,523 | 209.338 |
+| Demand | 434,726 | 765,274 | 99,133,478 | 212.949 |
+
+Both 1K runs matched the entire interactive trace and phase pixels
+with the recorded clock. Even a hit requires the original object read
+and extra validation. No capacity makes this scheme a speedup. Whole
+method residency estimates based solely on reuse omit those costs.
+The guarded_nam test exercises stale bytes and collection without an image.

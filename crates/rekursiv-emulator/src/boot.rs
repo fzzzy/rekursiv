@@ -77,12 +77,18 @@ pub fn smalltalk_with_display(
     pager_entries: usize,
     display: (u32, u32),
 ) -> Result<Loaded> {
-    load_smalltalk(bytes, memory_words, pager_entries, Some(display))
+    load_smalltalk(
+        bytes,
+        memory_words,
+        pager_entries,
+        Some(display),
+        Profile::default(),
+    )
 }
 
 /// Preserve the saved display and 16-entry RTL test configuration for trace comparisons.
 pub fn smalltalk_saved_display(bytes: &[u8], memory_words: usize) -> Result<Loaded> {
-    load_smalltalk(bytes, memory_words, 16, None)
+    load_smalltalk(bytes, memory_words, 16, None, Profile::default())
 }
 
 pub fn validate_pager_entries(entries: usize) -> Result<()> {
@@ -93,11 +99,31 @@ pub fn validate_pager_entries(entries: usize) -> Result<()> {
     Ok(())
 }
 
-fn load_smalltalk(
+#[derive(Clone, Copy, Debug, Default)]
+pub enum Profile {
+    #[default]
+    Object,
+    Fixed(u16),
+    Demand,
+}
+
+impl std::str::FromStr for Profile {
+    type Err = eyre::Report;
+    fn from_str(s: &str) -> Result<Self> {
+        Ok(match s {
+            "object" => Self::Object,
+            "demand" => Self::Demand,
+            _ => Self::Fixed(s.parse()?),
+        })
+    }
+}
+
+pub fn load_smalltalk(
     bytes: &[u8],
     memory_words: usize,
     pager_entries: usize,
     display: Option<(u32, u32)>,
+    profile: Profile,
 ) -> Result<Loaded> {
     validate_pager_entries(pager_entries)?;
     ensure!(
@@ -111,7 +137,24 @@ fn load_smalltalk(
     }
     let converted = target::Image::convert(&source, &layout::BOOT_ROOTS)?;
     converted.verify_against(&source)?;
-    let assembly = interpreter::assemble(layout::reference(context)?)?;
+    let words = rekursiv_model::processor::NAM_WORDS;
+    let dispatch = match profile {
+        Profile::Object => interpreter::Dispatch::Object,
+        Profile::Demand => interpreter::Dispatch::Demand { words },
+        Profile::Fixed(oop) => {
+            let Some(source::Body::Method { header, bytes, .. }) =
+                source.objects.get(&oop).map(|o| &o.body)
+            else {
+                eyre::bail!("expected a CompiledMethod oop");
+            };
+            interpreter::Dispatch::Fixed {
+                words,
+                first_ip: header.initial_ip(),
+                bytes,
+            }
+        }
+    };
+    let assembly = interpreter::assemble_with(layout::reference(context)?, dispatch)?;
     let mut program = Image::from_assembly(&assembly)?.with_ram_collector(COLLECTOR_ENTRY)?;
     program.roots[..26].copy_from_slice(&converted.roots[..26]);
     let mut machine = Machine::new(

@@ -25,11 +25,14 @@ fn main() -> Result<()> {
             "usage: board_smalltalk VirtualImage OUT_DIR PAGER_ENTRIES MEMORY_WORDS WIDTH HEIGHT"
         ));
     };
-    let loaded = boot::smalltalk_with_display(
+    let loaded = boot::load_smalltalk(
         &std::fs::read(image)?,
         memory.parse()?,
         pager.parse()?,
-        (width.parse()?, height.parse()?),
+        Some((width.parse()?, height.parse()?)),
+        std::env::var("REKURSIV_PROFILE")
+            .unwrap_or_else(|_| "object".into())
+            .parse()?,
     )?;
     let machine = &loaded.machine;
     let entry = u16::try_from(loaded.symbols["start"])?;

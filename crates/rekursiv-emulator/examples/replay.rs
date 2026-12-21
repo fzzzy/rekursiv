@@ -61,12 +61,21 @@ fn main() -> Result<()> {
         })
         .collect();
     ensure!(expected.len() == 499);
-    let mut loaded = boot::smalltalk_with_display(
+    let profile = env::var("REKURSIV_PROFILE")
+        .unwrap_or_else(|_| "object".into())
+        .parse()?;
+    let mut loaded = boot::load_smalltalk(
         &fs::read(root.join("VirtualImage"))?,
         8_388_608,
         32_768,
-        (640, 480),
+        Some((640, 480)),
+        profile,
     )?;
+    println!(
+        "profile={profile:?} nam={} stack={}",
+        rekursiv_model::processor::NAM_WORDS,
+        rekursiv_model::processor::STACK_WORDS
+    );
     let m = &mut loaded.machine;
     let pc = |label: &str| loaded.symbols[label] as usize;
     let timeline = env::var_os("REPLAY_CLOCK").map(fs::read).transpose()?;
@@ -173,6 +182,16 @@ fn main() -> Result<()> {
             continue;
         }
         let opcode = m.cpu.rf[0] as u8;
+        ensure!(
+            m.cpu.opcode == opcode as usize
+                && m.cpu.ucar == m.image().map[opcode as usize].unwrap(),
+            "mapping at {n} pc={at} opcode={opcode} stored={} ucar={} expected={:?} r13={} arg={}",
+            m.cpu.opcode,
+            m.cpu.ucar,
+            m.image().map[opcode as usize],
+            m.cpu.rf[13],
+            m.cpu.namarg
+        );
         if n < expected.len() {
             ensure!(expected[n] == opcode, "Xerox divergence at {n}");
         }
