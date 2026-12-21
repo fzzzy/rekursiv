@@ -160,6 +160,8 @@ pub enum MemoryProfile {
     Early,
     /// Forward a BRAM hit directly.
     Forward,
+    /// Issue on acceptance and forward BRAM hits.
+    EarlyForward,
     /// Add a 32-word physical cache.
     Words,
     /// Remember 32 recent Fetch entries.
@@ -195,7 +197,7 @@ impl Estimate {
         self.tags = vec![
             u64::MAX;
             match profile {
-                MemoryProfile::Forward => 16384,
+                MemoryProfile::Forward | MemoryProfile::EarlyForward => 16384,
                 MemoryProfile::Words | MemoryProfile::Pages => 32,
                 _ => 0,
             }

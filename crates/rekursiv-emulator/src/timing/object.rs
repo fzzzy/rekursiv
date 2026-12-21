@@ -73,7 +73,10 @@ impl Estimate {
         let ram = outcome.memory.len() as u64;
         let backing = outcome.store.len() as u64;
         let mut ram_cycles = ram * self.config.ram.cycles();
-        if matches!(self.profile, MemoryProfile::Words | MemoryProfile::Forward) {
+        if matches!(
+            self.profile,
+            MemoryProfile::Words | MemoryProfile::Forward | MemoryProfile::EarlyForward
+        ) {
             let mask = self.tags.len() - 1;
             for event in &outcome.memory {
                 let tag = &mut self.tags[event.address as usize & mask];
@@ -121,7 +124,11 @@ impl Estimate {
             // this estimator assumes no response-consumption backpressure.
             ObjectPath::Resident if ram != 0 => {
                 service -= 1;
-                if self.profile == MemoryProfile::Early && !paged {
+                if matches!(
+                    self.profile,
+                    MemoryProfile::Early | MemoryProfile::EarlyForward
+                ) && !paged
+                {
                     self.work.memory_hits += 1;
                     service -= 1;
                 }

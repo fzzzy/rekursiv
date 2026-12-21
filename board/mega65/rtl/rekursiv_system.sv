@@ -185,7 +185,7 @@ module rekursiv_system #(
         .dbg_code_valid_o(), .dbg_code_data_o(), .dbg_code_type_o(), .dbg_root_o()
     );
 
-    objekt #(.JOIN_FETCH(MEMORY_PROFILE == 5), .EARLY_MEMORY(MEMORY_PROFILE == 1), .PAGE_CACHE(MEMORY_PROFILE == 4),
+    objekt #(.JOIN_FETCH(MEMORY_PROFILE == 5), .EARLY_MEMORY(MEMORY_PROFILE == 1 || MEMORY_PROFILE == 6), .PAGE_CACHE(MEMORY_PROFILE == 4),
              .PAGER_BITS(PAGER_BITS), .MEMORY_WORDS(MEMORY_WORDS), .DEBUG_PORT(0)) core (
         .clk_i, .rst_i, .run_i(!halted_o), .low_space_o(low_space),
         .gc_enable_i(gc_enable), .gc_active_i(gc_active), .gc_explicit_i(gc_explicit),
@@ -233,7 +233,7 @@ module rekursiv_system #(
     // ---------------------------------------------------------------------
     // Object memory: SDRAM, checked at power-up before the machine boots.
     // ---------------------------------------------------------------------
-    object_memory #(.FAST_HITS(MEMORY_PROFILE == 2), .WORD_CACHE(MEMORY_PROFILE == 3),
+    object_memory #(.FAST_HITS(MEMORY_PROFILE == 2 || MEMORY_PROFILE == 6), .WORD_CACHE(MEMORY_PROFILE == 3),
                     .CLK_HZ(CLK_HZ), .MEMORY_WORDS(MEMORY_WORDS)) object_ram (
         .clk_i, .rst_i,
         .mem_valid_i(mem_valid), .mem_ready_o(mem_ready), .mem_write_i(mem_write),

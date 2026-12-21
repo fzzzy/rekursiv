@@ -297,3 +297,27 @@ fn resident_profiles_match_rtl_on_dependent_commands() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn early_forward_counts_both_savings_on_a_dependent_hit() -> Result<()> {
+    use rekursiv_emulator::timing::MemoryProfile::*;
+    let source = "d=0xa000000064, page=Allocate, size=3, scan=0
+        idx=Two
+        d=72, mem=Write
+        mem=Read
+        halt";
+    let cycles = |mode, expected| -> Result<u64> {
+        let mut m = boot::microcode_with_pager(source, 512, 16)?.machine;
+        m.enable_memory_estimate(Config::DRAM, mode)?;
+        m.run_steps(1000)?;
+        assert!(m.cpu.halted);
+        let estimate = m.cycle_estimate().unwrap();
+        assert_eq!(estimate.work().memory_hits, expected, "{mode:?}");
+        Ok(estimate.cycles().total())
+    };
+    let base = cycles(Baseline, 0)?;
+    assert_eq!(cycles(Early, 2)? + 2, base);
+    assert_eq!(cycles(Forward, 1)? + 1, base);
+    assert_eq!(cycles(EarlyForward, 3)? + 3, base);
+    Ok(())
+}

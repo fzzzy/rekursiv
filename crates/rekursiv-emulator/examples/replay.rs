@@ -104,7 +104,7 @@ fn main() -> Result<()> {
     use timing::MemoryProfile::*;
     let memory = match env::var("REKURSIV_MEMORY_PROFILE")
         .as_deref()
-        .unwrap_or("0")
+        .unwrap_or("1")
     {
         "0" => Baseline,
         "1" => Early,
@@ -112,7 +112,8 @@ fn main() -> Result<()> {
         "3" => Words,
         "4" => Pages,
         "5" => Join,
-        _ => eyre::bail!("expected memory profile 0 through 5"),
+        "6" => EarlyForward,
+        _ => eyre::bail!("expected memory profile 0 through 6"),
     };
     m.enable_memory_estimate(timing::Config::DRAM, memory)?;
     let rev = std::process::Command::new("git")
