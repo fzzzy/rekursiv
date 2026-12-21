@@ -248,14 +248,16 @@ bitmap_patch_masked:
 bitmap_patch_word_limit:
     ra=9, shift=Left, rb=7, ldrb
     ra=4, rb=7, alu=Sub, cin=One, ldq
-    d=22, esp=Bus
+    ; A whole packed row lets the device cursor advance directly
+    ; into the next row. Test the span in source words, after clipping.
+    d=22, esp=Bus, r=Q, s=Register, rb=10, alu=Sub, cin=One, flags
     d=Q, estk=Bus
     d=6, esp=Bus
     estk=Read
     d=Estk, r=Bus, rb=8, ldrb
     d=8, esp=Bus
     estk=Read
-    d=Estk, r=Bus, rb=12, ldrb
+    d=Estk, r=Bus, rb=12, ldrb, seq=ConditionalJump, cc=Zero, brch=bitmap_patch_contiguous
 bitmap_patch_row:
     ra=8, rb=11, alu=MultiplyUnsigned
     alu=ProductLow, rb=4, ldrb
@@ -275,3 +277,16 @@ bitmap_patch_next:
     ra=12, s=Branch, brch=1, alu=Sub, cin=One, rb=12, ldrb, flags
     seq=ConditionalJump, cc=!Zero, brch=bitmap_patch_row
     seq=Jump, brch=bitmap_publish
+
+; Start a contiguous run at the first clipped row. The patch is already
+; open. Use the full-row packing loop (R6=0) for exactly R12 rows, with
+; its normal right-edge mask, then publish the patch once.
+bitmap_patch_contiguous:
+    ra=8, rb=11, alu=MultiplyUnsigned
+    alu=ProductLow, ldq
+    ra=0, s=Branch, brch=24, alu=Add, rb=7, ldrb
+    ra=7, d=Q, io=Write
+    ra=8, rb=10, alu=MultiplyUnsigned
+    alu=ProductLow, ldq
+    r=Q, s=Branch, brch=2, alu=Add, rb=5, ldrb
+    d=0, r=Bus, rb=6, ldrb, seq=Jump, brch=bitmap_row

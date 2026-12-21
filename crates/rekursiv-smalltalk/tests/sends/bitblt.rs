@@ -583,6 +583,12 @@ fn bitblt_patch_edges_match_full_pixels_without_full_frame_uploads() -> Result<(
                     .count() as u64,
                 full_words + 2
             );
+            let seeks = e
+                .device_requests
+                .iter()
+                .filter(|r| r.write && r.address == 0x528)
+                .count();
+            assert_eq!(seeks, if width <= 32 { 1 } else { 2 }, "{case:?}");
             // Only registration's private runtime Array is allocated. The
             // nonaliasing source is read directly, with no scratch object.
             assert_eq!(e.allocations, 1);

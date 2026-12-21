@@ -252,3 +252,31 @@ at 49,615. Field reads fell from 6,486,958 to 6,475,790 and writes from
 to 200.165, about 1.83 clocks saved per send across 266,682 sends.
 Keep this narrow prototype opt-in. It does not spill a chain of live
 stack frames or virtualize general Smalltalk contexts.
+
+## Display registration and patching
+
+Keep the bitmap object authoritative. Registration retains a Form, so
+several Forms can alias one object and the same Form can acquire new
+bits. The R6 frame holds packed 32-bit monochrome scanout groups,
+up to 640 by 480. Guest fields are tagged words whose low 16 bits hold
+pixels, with separate row padding. Even for a width divisible by 32
+the board has no readback path to supply two independently writable
+guest fields from one scanout group. Redirecting just writes would
+lose ordinary reads through aliases, dirty saves, page reloads and
+snapshot contents after movement or re-registration. The processor
+cannot infer those relationships from a physical RAM address.
+
+Instead, use one offset write per contiguous run of complete packed
+rows. A sparse rectangle still seeks each row when it omits groups.
+Read both halves of touched groups, mask the last partial group,
+and retain full replacement for incompatible geometry. A patch cursor
+advances only on an accepted data write. The normal publish operation
+and separate cursor composition are unchanged.
+
+Holding draw microcode and input times fixed, the desktop used 212,014
+device requests instead of 212,493. Retirements fell by 6,233 and the
+estimate went from 200.571 to 200.565 cycles per bytecode. Dispatches
+and every phase image matched. This changes no board RAM or logic.
+The emulator stages patches until publication. The R6 writes its visible
+frame during upload, so tearing remains possible. Direct mapping stays
+unimplemented and physical tearing has not been measured.
