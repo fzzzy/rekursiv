@@ -338,20 +338,23 @@ includes startup and drawing, so its average is a separate measurement.
 
 The same board then booted profile 1 (`REKEARLY.COR`, version
 `early-24eb186`) at 25.2 MHz with the same firmware and boot stream.
-The second boot reused the writable store from the first session.
+The third run used profile 6 (`REKBOTH.COR`, version `both-1b316f1`),
+adding BRAM forwarding at the same clock. Both subsequent boots reused
+the writable store.
 
-| Desktop measurement | Default | Early request |
-| --- | ---: | ---: |
-| Bytecodes/s (row 0) | 275,000 | 300,000 |
-| Mutator microinstructions/s (row 1) | 16 million | 17–18 million |
-| OBJEKT commands/s (row 3) | 10.3 million | 11.6 million |
-| Clocks/bytecode | 91.6 | 84.0 |
-| Mutator microinstructions/bytecode | 58.2 | 56.7–60.0 |
-| OBJEKT commands/bytecode | 37.5 | 38.7 |
+| Desktop measurement | Original (0) | Early request (1) | Early request + forwarding (6) |
+| --- | ---: | ---: | ---: |
+| Bytecodes/s (row 0) | 275,000 | 300,000 | 320,000–330,000 |
+| Mutator microinstructions/s (row 1) | 16 million | 17–18 million | 19–20 million |
+| OBJEKT commands/s (row 3) | 10.3 million | 11.6 million | — |
+| Clocks/bytecode | 91.6 | 84.0 | 76.4–78.8 |
+| Mutator microinstructions/bytecode | 58.2 | 56.7–60.0 | 57.6–62.5 |
+| OBJEKT commands/bytecode | 37.5 | 38.7 | — |
 
-Observed throughput rose about 9% with similar interpreter work per
-bytecode. The readings are consistent with less waiting. Different
-guest activity and store state could also affect the comparison.
+Profile 6 showed 7–10% higher throughput than profile 1 and 16–20%
+higher throughput than the original. Its microinstructions per bytecode
+range uses the extremes of the two reported counters because the samples
+were unpaired. Guest activity and store state could also affect the comparison.
 
 For an A/B comparison keep the clock, firmware, boot stream and starting
 store identical. Hold RESTORE and record the same rows for several
