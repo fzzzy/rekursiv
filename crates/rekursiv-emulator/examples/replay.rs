@@ -195,13 +195,18 @@ fn main() -> Result<()> {
             continue;
         }
         let opcode = m.cpu.rf[0] as u8;
+        let mapped = if matches!(profile, boot::Profile::Leaf) && m.cpu.opcode == 256 {
+            ensure!((120..=123).contains(&opcode));
+            256
+        } else {
+            opcode as usize
+        };
         ensure!(
-            m.cpu.opcode == opcode as usize
-                && m.cpu.ucar == m.image().map[opcode as usize].unwrap(),
+            m.cpu.opcode == mapped && Some(m.cpu.ucar) == m.image().map[mapped],
             "mapping at {n} pc={at} opcode={opcode} stored={} ucar={} expected={:?} r13={} arg={}",
             m.cpu.opcode,
             m.cpu.ucar,
-            m.image().map[opcode as usize],
+            m.image().map[mapped],
             m.cpu.rf[13],
             m.cpu.namarg
         );

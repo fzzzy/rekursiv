@@ -103,6 +103,7 @@ pub fn validate_pager_entries(entries: usize) -> Result<()> {
 pub enum Profile {
     #[default]
     Object,
+    Leaf,
     Fixed(u16),
     Demand,
 }
@@ -111,6 +112,7 @@ impl std::str::FromStr for Profile {
     type Err = eyre::Report;
     fn from_str(s: &str) -> Result<Self> {
         Ok(match s {
+            "leaf" => Self::Leaf,
             "object" => Self::Object,
             "demand" => Self::Demand,
             _ => Self::Fixed(s.parse()?),
@@ -139,6 +141,10 @@ pub fn load_smalltalk(
     converted.verify_against(&source)?;
     let words = rekursiv_model::processor::NAM_WORDS;
     let dispatch = match profile {
+        Profile::Leaf => interpreter::Dispatch::Leaf {
+            words,
+            stress_gc: false,
+        },
         Profile::Object => interpreter::Dispatch::Object,
         Profile::Demand => interpreter::Dispatch::Demand { words },
         Profile::Fixed(oop) => {

@@ -56,6 +56,11 @@ pub fn assemble(active_context: Word) -> Result<text::Assembly> {
 
 #[derive(Clone, Copy, Debug)]
 pub enum Dispatch<'a> {
+    /// Run unobservable leaf activations on the hardware stacks.
+    Leaf {
+        words: usize,
+        stress_gc: bool,
+    },
     Object,
     /// Preload the bytecodes of one method, including operand bytes.
     Fixed {
@@ -73,6 +78,20 @@ pub fn assemble_with(active_context: Word, dispatch: Dispatch<'_>) -> Result<tex
         return Err(Error("active context must be a stored object".into()));
     }
     let mut constants = vec![("ACTIVE_CONTEXT", active_context.bits() as i64)];
+    let mut sends = std::borrow::Cow::Borrowed(SENDS_SOURCE);
+    if let Dispatch::Leaf { words, stress_gc } = dispatch {
+        if words < 512 {
+            return Err(Error("leaf dispatch needs a spare NAM word".into()));
+        }
+        let (before, after) = SENDS_SOURCE
+            .split_once("\nnormal_activate:\n")
+            .ok_or_else(|| Error("missing activation point".into()))?;
+        let mut leaf = include_str!("../../../microcode/smalltalk/leaf.uc").to_owned();
+        if stress_gc {
+            leaf = leaf.replace("\nleaf_return:\n", "\nleaf_return:\n    gc=Collect\n");
+        }
+        sends = std::borrow::Cow::Owned(format!("{before}\nnormal_activate:\n{leaf}\n{after}"));
+    }
     let mut common = std::borrow::Cow::Borrowed(COMMON_SOURCE);
     if let Dispatch::Fixed { words, .. } | Dispatch::Demand { words } = dispatch {
         if !words.is_power_of_two() || !(512..=4096).contains(&words) {
@@ -115,7 +134,7 @@ pub fn assemble_with(active_context: Word, dispatch: Dispatch<'_>) -> Result<tex
     }
     let assembly = text::assemble(
         &format!(
-            "{SOURCE}\n{common}\n{DISPATCH_SOURCE}\n{SENDS_SOURCE}\n{BLOCKS_SOURCE}\n{MESSAGES_SOURCE}\n{PRIMITIVES_SOURCE}\n{INTEGERS_SOURCE}\n{INDEXED_SOURCE}\n{STORAGE_SOURCE}\n{PERFORM_SOURCE}\n{SCHEDULER_SOURCE}\n{EVENTS_SOURCE}\n{CLOCKS_SOURCE}\n{SYSTEM_SOURCE}\n{LOWSPACE_SOURCE}\n{INPUT_SOURCE}\n{BITMAPS_SOURCE}\n{DISK_SOURCE}\n{STREAMS_SOURCE}\n{FLOATS_SOURCE}\n{IDENTITIES_SOURCE}\n{BITBLT_SOURCE}"
+            "{SOURCE}\n{common}\n{DISPATCH_SOURCE}\n{sends}\n{BLOCKS_SOURCE}\n{MESSAGES_SOURCE}\n{PRIMITIVES_SOURCE}\n{INTEGERS_SOURCE}\n{INDEXED_SOURCE}\n{STORAGE_SOURCE}\n{PERFORM_SOURCE}\n{SCHEDULER_SOURCE}\n{EVENTS_SOURCE}\n{CLOCKS_SOURCE}\n{SYSTEM_SOURCE}\n{LOWSPACE_SOURCE}\n{INPUT_SOURCE}\n{BITMAPS_SOURCE}\n{DISK_SOURCE}\n{STREAMS_SOURCE}\n{FLOATS_SOURCE}\n{IDENTITIES_SOURCE}\n{BITBLT_SOURCE}"
         ),
         0,
         &constants,

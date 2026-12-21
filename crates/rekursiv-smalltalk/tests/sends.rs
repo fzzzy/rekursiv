@@ -154,6 +154,7 @@ struct Execution {
     trace: Vec<Frame>,
     result: Word,
     status: u32,
+    leaf_calls: usize,
     allocations: u64,
     /// Identities consumed, including any passed over for an occupied slot.
     identities: u64,
@@ -245,12 +246,34 @@ fn execute_machine(
     device: rekursiv_sim::device::Device,
     resume_debugger: bool,
 ) -> Result<Execution> {
+    execute_profile(
+        source,
+        root_oop,
+        force_collection,
+        memory_words,
+        prepare,
+        device,
+        resume_debugger,
+        interpreter::Dispatch::Object,
+    )
+}
+#[allow(clippy::too_many_arguments)]
+fn execute_profile(
+    source: source::Image,
+    root_oop: u16,
+    force_collection: bool,
+    memory_words: usize,
+    prepare: impl FnOnce(&mut target::Image),
+    device: rekursiv_sim::device::Device,
+    resume_debugger: bool,
+    dispatch: interpreter::Dispatch,
+) -> Result<Execution> {
     let mut converted = target::Image::convert(&source, &[root_oop])?;
     converted.verify_against(&source)?;
     // Extend a converted fixture before boot, for identities which cannot be
     // represented in the original image's 16-bit object table.
     prepare(&mut converted);
-    let assembly = interpreter::assemble(r(root_oop))?;
+    let assembly = interpreter::assemble_with(r(root_oop), dispatch)?;
     let cycle = assembly.symbols["cycle"] as u16;
     let program =
         Program::from_assembly(&assembly)?.with_ram_collector(interpreter::COLLECTOR_ENTRY)?;
@@ -310,12 +333,21 @@ fn execute_machine(
     let mut cpu = Processor::default();
     let mut trace = Vec::new();
     let mut idle_visits = 0;
+    let mut leaf_calls = 0;
     let mut capacity_samples = Vec::new();
     let mut debugger_breaks = 0;
     let mut proactive_collections = 0;
     let mut low_space_checks = Vec::new();
     loop {
         h.run_processor_observed(&program, &mut cpu, 10_000_000, |h, cpu| {
+            if assembly
+                .symbols
+                .get("leaf_return")
+                .is_some_and(|pc| cpu.pc == *pc as u16)
+            {
+                ensure!((cpu.sp, cpu.csp) == (2, 1));
+                leaf_calls += 1;
+            }
             if cpu.pc == assembly.symbols["low_space_words_checked"] as u16 + 1 {
                 low_space_checks.push((cpu.object as u32, cpu.rf[2]));
             }
@@ -439,6 +471,7 @@ fn execute_machine(
         );
     }
     Ok(Execution {
+        leaf_calls,
         cursor_frame: h
             .device
             .cursor_bitmap
@@ -4508,3 +4541,45 @@ mod bitblt;
 mod dispatch_profile;
 #[path = "sends/native.rs"]
 mod native;
+
+#[test]
+fn leaf_activation_roots_caller_and_receiver_and_spills_before_observation() -> Result<()> {
+    let words = rekursiv_model::processor::NAM_WORDS;
+    let dispatch = interpreter::Dispatch::Leaf {
+        words,
+        stress_gc: true,
+    };
+    if words < 512 {
+        assert!(interpreter::assemble_with(r(ROOT), dispatch).is_err());
+        return Ok(());
+    }
+    for (opcode, result) in [
+        (120, r(RECEIVER)),
+        (121, r(6)),
+        (122, r(4)),
+        (123, r(2)),
+        (137, r(6)),
+    ] {
+        let mut image = fixture(&[112, 208, 135, 112, 208, 124], &[SELECTOR]);
+        method(&mut image, CALLEE, 0, 0, &[], &[opcode, 121]);
+        let e = execute_profile(
+            image,
+            ROOT,
+            true,
+            512,
+            |_| {},
+            Default::default(),
+            false,
+            dispatch,
+        )?;
+        if opcode != 137 {
+            assert!(e.collections >= 2);
+            assert_eq!(e.allocations, 1);
+        }
+        assert_eq!(
+            (e.status, e.result, e.leaf_calls),
+            (1, result, usize::from(opcode != 137))
+        );
+    }
+    Ok(())
+}

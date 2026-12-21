@@ -218,3 +218,37 @@ separate saturated RAM replay, forwarding took 66,463,922 clocks. The
 32-word cache hit 1,675,726 times and took 67,593,656 clocks. A held
 reply still uses the output register. Both passed the small conflicting
 cache test with random stalls, dirty replacements and zero chip errors.
+
+## Leaf calls on LOGIK stacks
+
+Set REKURSIV_PROFILE=leaf and REKURSIV_NAM_WORDS=1024. The extra NAM
+entry selects a return handler while R0 retains the guest opcode. The
+reference run reached thisContext 6,685 times, blockCopy 4,927 times
+and the process switch check 2,489 times. These are conservative points
+at which sharing or suspension is possible.
+
+The experiment permits one unobservable frame. A zero-header method
+must immediately return self, true, false or nil. The caller must have
+a reusable small context parked already. All other callees take the
+regular context path before executing any bytecode. A busy evaluation
+stack or pending attention also forces that path. This covers blocks,
+reflective and synthetic sends, observation, nested calls, primitive
+failure and suspension without a second context representation for
+the scheduler, debugger or BitBlt. ESTK slots 1 and 2 root the caller
+method and receiver. CSTK slot 1 holds the caller IP, leaving slot 0
+for the recycling count. Each stack starts and ends at depth zero.
+The leaf_activation lockstep test collects inside the call and checks
+the first allocated frame, a second call and a thisContext fallback.
+
+Skipping even the first frame allocation saved 1,558 allocations but
+diverged at dispatch 106,913 after a conditional branch, despite
+identical phase pixels. Requiring an already parked frame preserves
+allocation order and updates its inactive fields just like a return.
+With the recorded clock, all dispatches and frames then matched. Of
+116,533 activations, 3,443 used the stacks. The other 113,090 still used
+guest contexts, including 25,535 allocations. Total allocations stayed
+at 49,615. Field reads fell from 6,486,958 to 6,475,790 and writes from
+4,927,117 to 4,906,459. Estimated cycles per bytecode fell from 200.571
+to 200.165, about 1.83 clocks saved per send across 266,682 sends.
+Keep this narrow prototype opt-in. It does not spill a chain of live
+stack frames or virtualize general Smalltalk contexts.

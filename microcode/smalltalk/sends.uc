@@ -349,6 +349,7 @@ quick_self:
 normal_header:
     ra=2, rb=1, alu=Sub, cin=One, flags
     seq=ConditionalJump, cc=!Zero, brch=argument_mismatch
+normal_activate:
     seq=Jump, brch=activate
 ; Extension payload low8 is primitive number; bits 8..12 are arity.
 ; At least two literals are needed: extension and defining-class Association.
