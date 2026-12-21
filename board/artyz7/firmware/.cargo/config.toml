@@ -4,5 +4,4 @@ target = "armv7a-none-eabi"
 [target.armv7a-none-eabi]
 rustflags = [
   "-C", "link-arg=-Tlinker.ld",
-  "-C", "target-feature=+vfp3,+d16",
 ]
