@@ -90,15 +90,40 @@ first frame, keyboard, mouse and paging on the board.
 ## Build and test results
 
 On 21 December 2026, Vivado 2026.1 routed the R6 design for the
-`xc7a200tfbg484-2` at 25.2 MHz. Worst setup slack was +1.678 ns and worst
-hold slack was +0.073 ns. The design used 43,265 LUTs and 336.5 of 365
-block RAM tiles. See `timing.rpt`, `utilization.rpt` and `drc.rpt` in the
-build directory for the results of your run.
+`xc7a200tfbg484-2`, which has 365 block RAM tiles. All runs used
+25.2 MHz except the clock trial. Profiles 0 through 5 used the default
+stack and NAM sizes and varied only `REKURSIV_MEMORY_PROFILE`. The
+table shows worst setup and hold slack after routing.
+
+| Configuration | LUTs | Registers | BRAM tiles | Setup (ns) | Hold (ns) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| b0207f0 reference | 43,265 | 20,504 | 336.5 | +1.678 | +0.073 |
+| 50.4 MHz, fb12fe4 | 45,207 | 20,594 | 336.5 | -13.035 | +0.070 |
+| 4,096 NAM words, 512 per stack | 42,959 | 18,971 | 344 | +1.195 | +0.059 |
+| 0 · default | 41,014 | 18,100 | 336.5 | +1.982 | +0.083 |
+| 1 · early request | 41,317 | 18,110 | 336.5 | +0.974 | +0.082 |
+| 2 · BRAM forwarding | 41,023 | 18,095 | 336.5 | +1.462 | +0.083 |
+| 3 · 32 physical words | 41,086 | 18,132 | 336.5 | +1.116 | +0.053 |
+| 4 · 32 Fetch entries | 41,332 | 18,121 | 336.5 | +0.965 | +0.055 |
+| 5 · Fetch on read completion | 41,425 | 18,106 | 336.5 | +0.850 | +0.081 |
+
+The [memory experiments](performance.md#resident-access-experiments)
+compare guest costs at a fixed clock. Profile 1 gave the largest modeled
+reduction. Keep profile 0 as the reference until an R6 measurement.
+Select one profile for both synthesis and simulation, for example
+
+```sh
+REKURSIV_MEMORY_PROFILE=1 board/mega65/build.sh
+REKURSIV_MEMORY_PROFILE=1 COLLECTOR=none board/mega65/sim.sh board/mega65/paging.uc +check_paging +cycles=200000000
+```
 
 All internal endpoints were constrained. The constraints omit external
 delays for 28 inputs and 73 outputs. Vivado also warned about asynchronous
-reset paths to block RAM controls. The `hello` and paging programs passed
-in simulation. This revision still needs a run on physical hardware.
+reset paths to block RAM controls. Check `timing.rpt`, `timing_paths.rpt`,
+`utilization.rpt` and `drc.rpt` in the build directory after each run.
+The `hello` and paging programs passed in simulation. Physical SD
+traffic, visible responsiveness and tearing still need measurements
+on an R6.
 
 ## Clock experiment
 
@@ -120,10 +145,18 @@ CLK_HZ=50400000 COLLECTOR=none board/mega65/sim.sh board/mega65/paging.uc +check
 FAST_CORE=1 board/mega65/build.sh
 ```
 
-The original b0207f0 route with Vivado 2026.1 used 43,265 LUTs,
-20,504 registers and 336.5 BRAM tiles. Worst setup and hold slack
-were +1.678 and +0.073 ns. The slowest path crossed binary64 arithmetic
-from operand B to the result register (37.764 ns data path). There
-were no unconstrained internal endpoints, but 28 inputs and 73 outputs
-lacked external delays. The build retains its timing check before
-bitstream generation.
+The slowest original path crossed binary64 arithmetic from operand B
+to the result register (37.764 ns data path). At 50.4 MHz the worst
+path still crossed that unit (32.465 ns). Setup failed at 21,760
+endpoints. The build stops before bitstream generation on negative
+slack. No extra pipeline stages or faster default clock were adopted.
+
+The self-checking SD-backed paging simulation finished after 67,453,700
+cycles at the default rate and 85,085,162 with the faster dividers.
+Both had zero SDRAM model violations, 559 read hits, no chip reads
+and 3,904 chip writes. The early request profile at 25.2 MHz finished
+after 67,453,698 cycles. The card model and firmware account for most
+of this test. The RAM-only replay, including random response stalls,
+took 68,039,543 clocks at the default rate and 73,482,533 with the
+faster SDRAM settings. Neither simulation predicts a physical SD card's
+latency. The failed route precludes a 50.4 MHz desktop result.
