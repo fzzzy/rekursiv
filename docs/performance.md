@@ -309,6 +309,32 @@ separate saturated RAM replay, forwarding took 66,463,922 clocks. The
 reply still uses the output register. Both passed the small conflicting
 cache test with random stalls, dirty replacements and zero chip errors.
 
+### Physical MEGA65 R6 baseline
+
+On 21 December 2026 the R6 booted revision `24eb186` with profile 0,
+25.2 MHz, the 640 × 480 desktop and a fresh copy of the pinned image.
+These are approximate one-second panel readings reported at the desktop.
+The input sequence and sampling times were not recorded.
+
+| Row | Counter | Observed per second |
+| --- | --- | ---: |
+| 0 | Smalltalk bytecode dispatches | 275,000 |
+| 1 | Retired mutator microinstructions | 16,000,000 |
+| 3 | Accepted OBJEKT commands | 10,300,000 |
+| 5 | Collector cycles | Usually 0, with a reading around 47,000 |
+| 6 | Backing store requests | 0 |
+
+The rounded readings imply about 92 clocks, 58 mutator microinstructions
+and 37 OBJEKT commands per bytecode. The 47,000-cycle reading represents
+0.19% of one second. These counters cannot isolate memory stalls or tell
+how many commands qualify for early issue. The interactive replay above
+includes startup and drawing, so its average is a separate measurement.
+
+For an A/B comparison keep the clock, firmware, boot stream and starting
+store identical. Hold RESTORE and record the same rows for several
+one-second intervals after startup, then repeat while opening a menu.
+Compare each activity separately across profiles 0 and 1.
+
 ## Leaf calls on LOGIK stacks
 
 Set REKURSIV_PROFILE=leaf and REKURSIV_NAM_WORDS=1024. The extra NAM
