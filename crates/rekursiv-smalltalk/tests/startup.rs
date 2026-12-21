@@ -106,7 +106,9 @@ fn saved_image_startup_reaches_stage_five_on_rtl() -> Result<()> {
     let mut trace = Vec::new();
     let mut bytecodes = Vec::new();
     let mut boundaries = 0usize;
-    let result = h.run_processor_observed(&program, &mut cpu, 10_000_000, |h, cpu| {
+    // Count RTL clocks, including every collector root scan and the
+    // delayed replies. The native test counts interpreter steps instead.
+    let result = h.run_processor_observed(&program, &mut cpu, 20_000_000, |h, cpu| {
         let pc = h.rtl.cpu_pc_o;
         if pc == assembly.symbols["cycle"] as u16 {
             boundaries += 1;
@@ -180,6 +182,10 @@ fn saved_image_startup_reaches_stage_five_on_rtl() -> Result<()> {
             ensure!(
                 matched == reference_bytecodes.len() && matched == 499,
                 "startup diverged from the supplied Xerox bytecode trace"
+            );
+            ensure!(
+                boundaries == 2176,
+                "startup diverged from the emulator checkpoint"
             );
             ensure!(
                 h.stats.collections > 0,
