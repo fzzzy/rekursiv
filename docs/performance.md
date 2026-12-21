@@ -330,6 +330,23 @@ and 37 OBJEKT commands per bytecode. The 47,000-cycle reading represents
 how many commands qualify for early issue. The interactive replay above
 includes startup and drawing, so its average is a separate measurement.
 
+The same board then booted profile 1 (`REKEARLY.COR`, version
+`early-24eb186`) at 25.2 MHz with the same firmware and boot stream.
+The second boot reused the writable store from the first session.
+
+| Desktop measurement | Default | Early request |
+| --- | ---: | ---: |
+| Bytecodes/s (row 0) | 275,000 | 300,000 |
+| Mutator microinstructions/s (row 1) | 16 million | 17–18 million |
+| OBJEKT commands/s (row 3) | 10.3 million | 11.6 million |
+| Clocks/bytecode | 91.6 | 84.0 |
+| Mutator microinstructions/bytecode | 58.2 | 56.7–60.0 |
+| OBJEKT commands/bytecode | 37.5 | 38.7 |
+
+Observed throughput rose about 9% with similar interpreter work per
+bytecode. The readings are consistent with less waiting. Different
+guest activity and store state could also affect the comparison.
+
 For an A/B comparison keep the clock, firmware, boot stream and starting
 store identical. Hold RESTORE and record the same rows for several
 one-second intervals after startup, then repeat while opening a menu.
