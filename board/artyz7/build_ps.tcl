@@ -104,4 +104,3 @@ if {[get_property SLACK [get_timing_paths -setup]] < 0 ||
 
 write_bitstream -force $out/rekursiv_artyz7_ps.bit
 # Export hardware XSA (also contains ps7_init.tcl)
-write_hw_platform -fixed -include_bit -force -file $out/rekursiv_artyz7_ps.xsa
