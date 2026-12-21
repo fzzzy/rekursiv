@@ -104,7 +104,7 @@ fn main() -> Result<()> {
     use timing::MemoryProfile::*;
     let memory = match env::var("REKURSIV_MEMORY_PROFILE")
         .as_deref()
-        .unwrap_or("1")
+        .unwrap_or("6")
     {
         "0" => Baseline,
         "1" => Early,

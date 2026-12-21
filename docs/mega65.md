@@ -98,24 +98,24 @@ table shows worst setup and hold slack after routing.
 | Configuration | LUTs | Registers | BRAM tiles | Setup (ns) | Hold (ns) |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | b0207f0 reference | 43,265 | 20,504 | 336.5 | +1.678 | +0.073 |
-| 50.4 MHz, fb12fe4 | 45,207 | 20,594 | 336.5 | -13.035 | +0.070 |
+| 50.4 MHz, 7346210 | 45,207 | 20,594 | 336.5 | -13.035 | +0.070 |
 | 4,096 NAM words, 512 per stack | 42,959 | 18,971 | 344 | +1.195 | +0.059 |
 | 0 · original | 41,014 | 18,100 | 336.5 | +1.982 | +0.083 |
-| 1 · early request (default) | 41,317 | 18,110 | 336.5 | +0.974 | +0.082 |
+| 1 · early request | 41,317 | 18,110 | 336.5 | +0.974 | +0.082 |
 | 2 · BRAM forwarding | 41,023 | 18,095 | 336.5 | +1.462 | +0.083 |
 | 3 · 32 physical words | 41,086 | 18,132 | 336.5 | +1.116 | +0.053 |
 | 4 · 32 Fetch entries | 41,332 | 18,121 | 336.5 | +0.965 | +0.055 |
 | 5 · Fetch on read completion | 41,425 | 18,106 | 336.5 | +0.850 | +0.081 |
-| 6 · early request and BRAM forwarding | 41,378 | 18,108 | 336.5 | +2.369 | +0.070 |
+| 6 · early request and BRAM forwarding (default) | 41,378 | 18,108 | 336.5 | +2.369 | +0.070 |
 
 The [memory experiments](performance.md#resident-access-experiments)
 compare guest costs at a fixed clock. The [R6 desktop readings](performance.md#physical-mega65-r6-baseline)
-led to profile 1 becoming the default. Profile 6 adds BRAM forwarding.
-Select one profile for both synthesis and simulation, for example
+support using profile 6 by default. It combines early requests with BRAM forwarding.
+To reproduce early requests alone, select profile 1 for both runs.
 
 ```sh
-REKURSIV_MEMORY_PROFILE=6 board/mega65/build.sh
-REKURSIV_MEMORY_PROFILE=6 COLLECTOR=none board/mega65/sim.sh board/mega65/paging.uc +check_paging +cycles=200000000
+REKURSIV_MEMORY_PROFILE=1 board/mega65/build.sh
+REKURSIV_MEMORY_PROFILE=1 COLLECTOR=none board/mega65/sim.sh board/mega65/paging.uc +check_paging +cycles=200000000
 ```
 
 All internal endpoints were constrained. The constraints omit external

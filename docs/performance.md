@@ -62,7 +62,7 @@ cycles per bytecode.
 ## Review results
 
 The interactive reference runs the b0207f0 interpreter. The candidate
-uses ca6b448 microcode. Both use the [pinned image](smalltalk-image.md),
+uses 8b04bdc microcode. Both use the [pinned image](smalltalk-image.md),
 SHA-256 cac3a2d9690e8353d9ccfd073b1199bd49b43b5989607032a06a185cd4f23a1c,
 640 by 480, 8,388,608 words and 32,768 pager slots. Each row covers
 1,200,000 bytecodes. The fixed run replays the clock sampled immediately
@@ -102,10 +102,10 @@ Keep generated observations outside those checkouts.
 
 ```sh
 root=$PWD
-git worktree add --detach target/original cac7b0d
-git worktree add --detach target/timed dff4172
+git worktree add --detach target/original 39bfdd8
+git worktree add --detach target/timed 9c815c9
 driver=crates/rekursiv-emulator/examples/replay.rs
-git show "e8dd5b9:$driver" > "target/timed/$driver"
+git show "c2beed6:$driver" > "target/timed/$driver"
 (cd target/original && replay interactive "$root/target/original-run")
 (cd target/timed && replay interactive "$root/target/timed-run" "$root/target/original-run")
 REPLAY_CLOCK=target/timed-run/clock replay interactive target/review target/original-run
@@ -279,7 +279,7 @@ The guarded_nam test exercises stale bytes and collection without an image.
 
 These are replay estimates with the final dispatch table and the recorded clock.
 
-The board build, board simulation and replay default to profile 1.
+The board build, board simulation and replay default to profile 6.
 Set REKURSIV_MEMORY_PROFILE=0 for the original protocol and the
 historical estimates above. Profile 6 combines profiles 1 and 2. For
 profiles 1, 4 and 5 the same variable also selects the lockstep RTL.
@@ -317,7 +317,7 @@ cache test with random stalls, dirty replacements and zero chip errors.
 
 ### Physical MEGA65 R6 baseline
 
-On 21 December 2026 the R6 booted revision `24eb186` with profile 0,
+On 21 December 2026 the R6 booted revision `ecc2202` with profile 0,
 25.2 MHz, the 640 × 480 desktop and a fresh copy of the pinned image.
 These are approximate one-second panel readings reported at the desktop.
 The input sequence and sampling times were not recorded.

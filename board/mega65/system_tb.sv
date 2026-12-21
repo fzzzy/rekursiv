@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH SHL-2.1
 // Runs rekursiv_system from the simulated SD card and prints its debug display.
 // Built and run by sim.sh.
-module system_tb #(parameter integer MEMORY_PROFILE = 1, PAGER_BITS = 10, CLK_HZ = 25_200_000, NAM_WORDS = 256, STACK_WORDS = 32);
+module system_tb #(parameter integer MEMORY_PROFILE = 6, PAGER_BITS = 10, CLK_HZ = 25_200_000, NAM_WORDS = 256, STACK_WORDS = 32);
     logic clk = 0, rst = 1;
     integer cycles;
     always #5 clk = ~clk;
