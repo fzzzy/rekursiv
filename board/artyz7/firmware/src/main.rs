@@ -325,7 +325,118 @@ impl HostState {
         self.mouse_y = 0;
         self.move_rel(tx, ty);
     }
+    /// Capture the 640x480 1-bit framebuffer from display_fb via ps_bridge
+    /// (0x068 = FB_ADDR, 0x06C = FB_DATA, 0x070 = CURSOR_XY, 0x074 = DISPLAY_INFO),
+    /// PackBits-compress it into a temporary DDR3 scratch buffer, and stream it
+    /// over UART as:
+    ///   SNAP <w_hex> <h_hex> <cx_hex> <cy_hex> <rle_len_hex>\n
+    ///   <rle_len raw bytes>
+    ///   OK\n
+    /// Keeps polling OBJEKT backing-store requests throughout!
+    fn send_snap(&mut self) {
+        let info = reg_read(PL_BASE + 0x74);
+        let visible = (info >> 31) != 0;
+        let w = (info & 0x7FF) as usize;
+        let h = ((info >> 11) & 0x7FF) as usize;
+        if !visible || w == 0 || h == 0 || w > 640 || h > 480 {
+            uart_puts("ERR no visible frame\n");
+            return;
+        }
+        let cxy = reg_read(PL_BASE + 0x70);
+        let cx = cxy & 0x7FF;
+        let cy = (cxy >> 16) & 0x7FF;
+
+        let stride_words = (w + 31) / 32;
+        let total_words = h * stride_words;
+        let total_bytes = total_words * 4;
+
+        // Scratch buffers in DDR3 (0x0300_0000 raw, 0x0302_0000 PackBits RLE)
+        let raw_buf = 0x0300_0000 as *mut u8;
+        let rle_buf = 0x0302_0000 as *mut u8;
+
+        // 1. Read framebuffer words from BRAM (fast: 9600 reads ~ 1 ms)
+        reg_write(PL_BASE + 0x68, 0);
+        for i in 0..total_words {
+            if (i & 0x3F) == 0 {
+                self.poll_store();
+            }
+            let word = reg_read(PL_BASE + 0x6C);
+            // Big-endian bytes so MSB of byte 0 is pixel 0
+            unsafe {
+                raw_buf.add(i * 4 + 0).write((word >> 24) as u8);
+                raw_buf.add(i * 4 + 1).write((word >> 16) as u8);
+                raw_buf.add(i * 4 + 2).write((word >> 8) as u8);
+                raw_buf.add(i * 4 + 3).write(word as u8);
+            }
+        }
+
+        // 2. PackBits RLE encode:
+        //    header 0..=127  -> copy (header + 1) literal bytes
+        //    header 128..=255 -> repeat next byte (257 - header) times (2..=129)
+        let mut out_len = 0usize;
+        let mut idx = 0usize;
+        while idx < total_bytes {
+            let b0 = unsafe { raw_buf.add(idx).read() };
+            let mut run = 1usize;
+            while idx + run < total_bytes && run < 129 && unsafe { raw_buf.add(idx + run).read() } == b0 {
+                run += 1;
+            }
+            if run >= 3 {
+                unsafe {
+                    rle_buf.add(out_len).write((257 - run) as u8);
+                    rle_buf.add(out_len + 1).write(b0);
+                }
+                out_len += 2;
+                idx += run;
+            } else {
+                let lit_start = idx;
+                let mut lit_len = 0usize;
+                while idx < total_bytes && lit_len < 128 {
+                    let cur = unsafe { raw_buf.add(idx).read() };
+                    if idx + 2 < total_bytes
+                        && unsafe { raw_buf.add(idx + 1).read() } == cur
+                        && unsafe { raw_buf.add(idx + 2).read() } == cur
+                    {
+                        break;
+                    }
+                    idx += 1;
+                    lit_len += 1;
+                }
+                unsafe {
+                    rle_buf.add(out_len).write((lit_len - 1) as u8);
+                    core::ptr::copy_nonoverlapping(raw_buf.add(lit_start), rle_buf.add(out_len + 1), lit_len);
+                }
+                out_len += 1 + lit_len;
+            }
+        }
+
+        // 3. Stream header + RLE payload over UART while continuing to poll OBJEKT store!
+        uart_puts("SNAP ");
+        uart_put_hex(w as u32);
+        uart_puts(" ");
+        uart_put_hex(h as u32);
+        uart_puts(" ");
+        uart_put_hex(cx);
+        uart_puts(" ");
+        uart_put_hex(cy);
+        uart_puts(" ");
+        uart_put_hex(out_len as u32);
+        uart_puts("\n");
+
+        for i in 0..out_len {
+            while (reg_read(UART_SR) & UART_SR_TXFULL) != 0 {
+                self.poll_store();
+            }
+            let b = unsafe { rle_buf.add(i).read() };
+            reg_write(UART_FIFO, u32::from(b));
+        }
+        while (reg_read(UART_SR) & UART_SR_TXFULL) != 0 {
+            self.poll_store();
+        }
+        uart_puts("OK\n");
+    }
 }
+
 
 fn parse_i32(tok: &[u8]) -> Option<i32> {
     if tok.is_empty() {
@@ -379,15 +490,19 @@ fn handle_uart_line(state: &mut HostState, line: &[u8]) {
             uart_puts("OK\n");
         }
         b"S" => {
+            let cxy = reg_read(PL_BASE + 0x70);
             uart_puts("ST ");
             uart_put_hex(pl_status());
             uart_puts(" ");
             uart_put_hex(state.served);
             uart_puts(" ");
-            uart_put_hex(state.mouse_x as u32);
+            uart_put_hex(cxy & 0x7FF);
             uart_puts(" ");
-            uart_put_hex(state.mouse_y as u32);
+            uart_put_hex((cxy >> 16) & 0x7FF);
             uart_puts("\n");
+        }
+        b"F" => {
+            state.send_snap();
         }
         b"M" if ntok >= 3 => {
             if let (Some(dx), Some(dy)) = (parse_i32(toks[1]), parse_i32(toks[2])) {
