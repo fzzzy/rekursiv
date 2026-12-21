@@ -9,7 +9,8 @@ copy_argument:
     read=Vr, vr=0, seq=ConditionalJump, cc=!Sign, brch=copy_argument_loop
     d=Object, page=Fetch, ra=9, rb=1, alu=Sub, cin=One, ldq
     d=Q, r=Bus, s=Branch, brch=CTX_STACK, alu=Add, rb=6, ldrb
-    d=Register, ra=6, idx=Load
+    ; Q still holds SP - arity. Lower SP while selecting the receiver.
+    d=Register, ra=6, idx=Load, r=Q, s=Branch, brch=1, alu=Sub, cin=One, rb=9, ldrb
     d=NIL, mem=Write, idx=Increment, ra=1, flags
     seq=ConditionalJump, cc=Zero, brch=copy_sender_done
     mem=Read
@@ -20,10 +21,7 @@ copy_argument:
     d=Object, ldvr, vr=4
     d=NIL, mem=Write
 copy_sender_done:
-    ra=9, rb=1, alu=Sub, cin=One, ldq
-    d=Q, r=Bus, s=Branch, brch=1, alu=Sub, cin=One, rb=9, ldrb
-    d=CTX_IP+1, idx=Load
-    ra=9, estk=Compact, compact=2
+    d=CTX_IP+1, idx=Load, ra=9, estk=Compact, compact=2
     d=Estk, mem=Write
     read=Vr, vr=5
     d=Object, page=Fetch
@@ -110,8 +108,7 @@ clear_send_operand:
     d=NIL, mem=Write, idx=Decrement, ra=7, s=Branch, brch=1, alu=Sub, cin=One, rb=7, ldrb, flags
     ra=9, s=Bus, d=1, alu=Sub, cin=One, rb=9, ldrb, seq=ConditionalJump, cc=!Zero, brch=clear_send_operand
     d=16, r=Bus, rb=15, ldrb
-    d=CTX_IP+1, idx=Load
-    ra=9, estk=Compact, compact=2
+    d=CTX_IP+1, idx=Load, ra=9, estk=Compact, compact=2
     d=Estk, mem=Write
     ; The caller is still in VR0..VR2; only the caches lookup and the
     ; primitive used need rebuilding.
@@ -129,12 +126,10 @@ return_sender:
     d=Object, seq=ConditionalJump, cc=Symbol, brch=cannot_return
     d=FIELD_BASE, idx=Load, read=Vr, vr=0
     d=Object, page=Fetch
-    d=NIL, mem=Write
-    idx=Increment
-    d=NIL, mem=Write
+    d=NIL, mem=Write, idx=Increment
+    d=NIL, mem=Write, ra=2, s=Branch, brch=1, alu=Sub, cin=One, flags
     ; Context recycling (see sends.uc). R2: 0 block to caller, 1 method from
     ; itself, 2 block from its home.
-    ra=2, s=Branch, brch=1, alu=Sub, cin=One, flags
     seq=ConditionalJump, cc=Sign, brch=return_resume
     seq=ConditionalJump, cc=!Zero, brch=return_shared
     ; A method frame returns. With a zero count it may be shared: leave it.
@@ -169,22 +164,19 @@ return_park:
     read=Type
     d=0xa00000000b, ldsym
     d=Object, seq=ConditionalJump, cc=!Symbol, brch=return_resume
+    ; Parking in a block's home leaves the block itself to reload.
+    d=6, idx=Load, read=Vr, vr=0
+    d=Object, mem=Write, seq=Jump, brch=return_resume
 return_keep:
-    d=6, idx=Load
-    read=Vr, vr=0
+    ; The selected sender is already known to be a MethodContext.
+    d=6, idx=Load, read=Vr, vr=0
     d=Object, mem=Write
 ; A nonzero count means the sender, if it is a MethodContext, is one of the
 ; counted frames: built by this microcode and never handed to the guest. Its
 ; fields are then known good, and it is reloaded without load_context's
 ; checks. Its SP, method and receiver are components 4, 5 and 7.
 return_counted:
-    seq=ConditionalJump, cc=ControlZero, brch=return_resume
-    read=Vr, vr=7
-    d=Object, page=Fetch
-    read=Type
-    d=0xa00000000b, ldsym
-    d=Object, seq=ConditionalJump, cc=!Symbol, brch=return_resume
-    read=Vr, vr=7
+    read=Vr, vr=7, seq=ConditionalJump, cc=ControlZero, brch=return_resume
     d=Object, ldvr, vr=0
     d=CTX_IP+1, idx=Load
     mem=Read, idx=Increment

@@ -62,3 +62,18 @@ collisions from 437 to 9, backing writes from 4,722 to 128 words and
 save commits from 436 to 13. Estimated cycles per bytecode fell to
 208.229. Both replays matched every dispatch and frame. The board boot
 generator emitted the same cursor. Physical SD latency is unmeasured.
+
+## Sends and returns
+
+On the allocator build, 235,270 lookups incurred 13,677 misses. The
+common activation already knows SP minus arity in Q. Reusing it during
+receiver selection and compacting SP while setting the index removes
+three instructions per small activation. The operand clearing loops
+already hide the decrement under a branch. On return the parking path
+has already selected and checked the sender. Block homes still require
+a separate reload. Headers remain live reads so edits are immediately
+visible, including edits through aliases.
+
+Together these changes reduce the interactive run from 92,711,215 to
+91,397,835 retirements, 208.229 to 207.435 estimated cycles per bytecode,
+and 4,490 to 4,479 control words. Both replay traces and frames match.
