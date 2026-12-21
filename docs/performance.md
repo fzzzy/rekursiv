@@ -27,6 +27,8 @@ exercise both guest execution and counter semantics.
 ```sh
 cargo test --locked -p rekursiv-smalltalk --test execution
 cargo test --locked -p rekursiv-emulator --test guest_counter
+# Longer image-free matrix of capacity, memory and device checks
+scripts/check-performance.sh
 ```
 
 At zero-based decode 300,000 the pointer moves to (300,100). At 340,000
@@ -35,7 +37,9 @@ Yellow goes down at 870,000 and up at 1,060,000. Stop after 1,200,000
 dispatches. The pixels file contains the entire packed 640 by 480
 monochrome display after each phase, before cursor composition. The
 separate idle run has just startup and quiet phases. The optional third
-argument checks both files byte for byte. A different instruction count
+argument checks both files byte for byte. Use distinct directories.
+On a mismatch the example saves both observations and the label counts,
+then prints the first differing record in each file. A different instruction count
 can change the device clock when events arrive. Investigate the first
 divergence before comparing throughput. Keep traces local with the image.
 

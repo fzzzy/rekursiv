@@ -47,6 +47,14 @@ fn main() -> Result<()> {
     );
     let interactive = args[0] == "interactive";
     let out = PathBuf::from(&args[1]);
+    fs::create_dir_all(&out)?;
+    let reference = args.get(2).map(fs::canonicalize).transpose()?;
+    if let Some(dir) = &reference {
+        ensure!(
+            *dir != out.canonicalize()?,
+            "use a separate reference directory"
+        );
+    }
     let root = PathBuf::from(env::var("REKURSIV_ST80_DIR")?);
     let xerox = fs::read_to_string(root.join("trace2"))?;
     ensure!(checksum(xerox.as_bytes()) == TRACE);
@@ -135,39 +143,39 @@ fn main() -> Result<()> {
         let at = m.cpu.pc as usize;
         let guest = !m.recovering();
         if guest && at == decoded && injected != Some(n) {
+            injected = Some(n);
             let device = m.devices.clocks.as_mut().unwrap();
             if let Some(t) = &timeline {
                 let ms = u32::from_le_bytes(t[4 * n..4 * n + 4].try_into()?) as u64;
                 device.set_time(ms / 1000, (ms % 1000) as u16, ms);
             }
             times.extend((device.monotonic_ms as u32).to_le_bytes());
-        }
-        if interactive && guest && at == decoded && injected != Some(n) {
-            injected = Some(n);
-            if n == 300_000 {
-                presentation::pointer(&mut m.devices, 300, 100);
-            }
-            let typing = (340_000..=790_000).contains(&n) && (n - 340_000) % 50_000 == 0;
-            if typing || matches!(n, 870_000 | 1_060_000) {
-                if typing {
-                    for down in [true, false] {
-                        ensure!(presentation::key(&mut m.devices, 97, down)?);
-                    }
-                } else {
-                    ensure!(presentation::key(&mut m.devices, 129, n == 870_000)?);
+            if interactive {
+                if n == 300_000 {
+                    presentation::pointer(&mut m.devices, 300, 100);
                 }
-                ensure!(pending.is_none(), "no display change after prior input");
-                pending = Some((
-                    n,
-                    cycles(m),
-                    m.devices
-                        .display_bitmap
-                        .as_ref()
-                        .unwrap()
-                        .visible
-                        .clone()
-                        .unwrap(),
-                ));
+                let typing = (340_000..=790_000).contains(&n) && (n - 340_000) % 50_000 == 0;
+                if typing || matches!(n, 870_000 | 1_060_000) {
+                    if typing {
+                        for down in [true, false] {
+                            ensure!(presentation::key(&mut m.devices, 97, down)?);
+                        }
+                    } else {
+                        ensure!(presentation::key(&mut m.devices, 129, n == 870_000)?);
+                    }
+                    ensure!(pending.is_none(), "no display change after prior input");
+                    pending = Some((
+                        n,
+                        cycles(m),
+                        m.devices
+                            .display_bitmap
+                            .as_ref()
+                            .unwrap()
+                            .visible
+                            .clone()
+                            .unwrap(),
+                    ));
+                }
             }
         }
         let step = m.step()?;
@@ -238,6 +246,10 @@ fn main() -> Result<()> {
         ensure!((frame.width, frame.height) == (640, 480));
         frames.extend(frame.words.iter().flat_map(|w| w.to_le_bytes()));
     }
+    ensure!(
+        m.stats.guest_bytecodes == n as u64 && times.len() == n * 4,
+        "retired dispatch count disagrees with decode samples"
+    );
     let input = m.devices.input.as_ref().unwrap();
     println!("host={:.3}s retired={} collector={} dispatches={n} bitblts={} keys={} motion={} responses={} device_requests={}",started.elapsed().as_secs_f64(),m.stats.retired,m.stats.collector_retired,hits[success],hits[pc("input_key_append")],hits[pc("input_motion_x")],responses,m.stats.device_requests);
     println!(
@@ -252,7 +264,6 @@ fn main() -> Result<()> {
             hits[pc("input_key_append")] == 22 && hits[pc("input_motion_x")] > 0 && responses == 12
         );
     }
-    fs::create_dir_all(&out)?;
     if let Some(requests) = &m.memory_trace {
         use std::io::Write;
         let mut file = std::io::BufWriter::new(fs::File::create(out.join("memory"))?);
@@ -262,22 +273,34 @@ fn main() -> Result<()> {
         file.flush()?;
     }
     fs::write(out.join("clock"), times)?;
+    // Save all observations, even when one comparison fails. A timestamp
+    // change can alter guest control flow while leaving pixels identical.
+    let mut differences = Vec::new();
     for (file, data, size) in [("dispatch", &trace, 13), ("pixels", &frames, 640 * 480 / 8)] {
         println!("{file} sha256={}", checksum(data));
-        let path = out.join(file);
-        if let Some(dir) = args.get(2) {
-            let reference = PathBuf::from(dir).join(file);
-            let old = fs::read(&reference)?;
-            if old != *data {
-                let index = old
-                    .chunks(size)
-                    .zip(data.chunks(size))
-                    .position(|(a, b)| a != b)
-                    .unwrap_or(old.len().min(data.len()) / size);
-                eyre::bail!("first {file} divergence at zero-based record {index}");
+        fs::write(out.join(file), data)?;
+        if let Some(dir) = &reference {
+            let old = fs::read(dir.join(file))?;
+            if old == *data {
+                continue;
             }
+            let index = old
+                .chunks(size)
+                .zip(data.chunks(size))
+                .position(|(a, b)| a != b)
+                .unwrap_or(old.len().min(data.len()) / size);
+            let mut detail = format!("first {file} divergence at zero-based record {index}");
+            if file == "dispatch" {
+                for (name, records) in [("reference", &old), ("actual", data)] {
+                    if let Some(record) = records.chunks_exact(size).nth(index) {
+                        let method = u64::from_le_bytes(record[..8].try_into()?);
+                        let ip = u32::from_le_bytes(record[8..12].try_into()?);
+                        detail.push_str(&format!(" {name}=({method:#x},{ip},{})", record[12]));
+                    }
+                }
+            }
+            differences.push(detail);
         }
-        fs::write(path, data)?;
     }
     let mut counts = String::new();
     for (label, &addr) in &loaded.symbols {
@@ -288,5 +311,6 @@ fn main() -> Result<()> {
         }
     }
     fs::write(out.join("hits"), counts)?;
+    ensure!(differences.is_empty(), "{}", differences.join("\n"));
     Ok(())
 }
