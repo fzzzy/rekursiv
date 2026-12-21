@@ -1,0 +1,33 @@
+#!/bin/bash
+# Refuses a commit that credits an AI assistant, then checks the message
+# against conventional-commit style (see AGENTS.md).
+set -euo pipefail
+msg="$1"
+hooks="$(cd "$(dirname "$0")" && pwd)"
+
+# The message without git's comment lines.
+text="$(grep -v '^#' "$msg" || true)"
+
+deny() {
+    echo "commit-msg: refused: $1" >&2
+    echo "  no Claude / Anthropic / AI attribution in this repository's commits" >&2
+    exit 1
+}
+
+# Any trailer naming Claude or Anthropic: Co-Authored-By, Signed-off-by, etc.
+if line="$(grep -inE '^[[:space:]]*[a-z-]+:.*(claude|anthropic)' <<<"$text" | head -1)" && [ -n "$line" ]; then
+    deny "trailer: $line"
+fi
+if line="$(grep -inE 'noreply@anthropic\.com|generated (with|by).*(claude|anthropic)|claude\.(ai|com)/claude-code' <<<"$text" | head -1)" && [ -n "$line" ]; then
+    deny "attribution: $line"
+fi
+# The author and committer themselves.
+for who in GIT_AUTHOR_IDENT GIT_COMMITTER_IDENT; do
+    ident="$(git var "$who" 2>/dev/null || true)"
+    if grep -qiE 'claude|anthropic' <<<"$ident"; then
+        deny "$who is $ident"
+    fi
+done
+
+command -v gitlint >/dev/null || { echo "commit-msg: gitlint not found; install it with: pipx install gitlint" >&2; exit 1; }
+exec gitlint --config "$hooks/gitlint.cfg" --msg-filename "$msg"

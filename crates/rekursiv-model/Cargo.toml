@@ -1,0 +1,18 @@
+[package]
+name = "rekursiv-model"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+[dependencies]
+rekursiv-asm = { path = "../rekursiv-asm" }
+
+[build-dependencies]
+cc = "1"
+
+[dev-dependencies]
+micromeasure = "0.16.0"
+
+[[bench]]
+name = "objekt"
+path = "benches/objekt/main.rs"
+harness = false

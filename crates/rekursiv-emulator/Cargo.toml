@@ -1,0 +1,21 @@
+[package]
+name = "rekursiv-emulator"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[features]
+default = ["window"]
+window = ["dep:winit", "dep:softbuffer"]
+
+[dependencies]
+eyre = "0.6"
+rekursiv-asm = { path = "../rekursiv-asm" }
+rekursiv-devices = { path = "../rekursiv-devices" }
+rekursiv-model = { path = "../rekursiv-model" }
+rekursiv-smalltalk = { path = "../rekursiv-smalltalk" }
+softbuffer = { version = "0.4", optional = true, default-features = false, features = ["x11", "x11-dlopen", "wayland", "wayland-dlopen"] }
+winit = { version = "0.30", optional = true }
+
+[dev-dependencies]
+rekursiv-sim = { path = "../rekursiv-sim" }

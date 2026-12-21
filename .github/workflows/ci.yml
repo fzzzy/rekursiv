@@ -1,0 +1,14 @@
+name: Machine and guest checks
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: sudo apt-get update && sudo apt-get install -y verilator build-essential
+      - run: rustup default stable
+      - run: scripts/check.sh

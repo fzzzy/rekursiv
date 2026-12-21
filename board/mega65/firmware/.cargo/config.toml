@@ -1,0 +1,4 @@
+[build]
+target = "riscv32im-unknown-none-elf"
+
+# firmware/build.sh passes each binary its linker script.

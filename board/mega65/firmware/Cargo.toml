@@ -1,0 +1,36 @@
+[package]
+name = "disk-firmware"
+version = "0.1.0"
+edition = "2021"
+description = "Firmware for the MEGA65 board's disk processor (PicoRV32)"
+license = "Apache-2.0"
+
+# Built for riscv32im-unknown-none-elf, separately from the host workspace.
+[workspace]
+
+[lib]
+test = true
+
+[dev-dependencies]
+rekursiv-asm = { path = "../../../crates/rekursiv-asm" }
+rekursiv-model = { path = "../../../crates/rekursiv-model" }
+
+[[bin]]
+name = "disk-firmware"
+test = false
+bench = false
+
+[[bin]]
+name = "loader"
+test = false
+bench = false
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+debug = false
+
+[profile.dev]
+panic = "abort"

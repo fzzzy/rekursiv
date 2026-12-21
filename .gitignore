@@ -1,0 +1,20 @@
+/target/
+/artifacts/
+*.vcd
+
+# Local reference material
+/*.pdf
+/*.zip
+/board/mega65/build/
+/board/mega65/firmware/target/
+
+__pycache__/
+*.bit
+*.COR
+*.IMG
+*.BOO
+*.FW
+VirtualImage
+*.ppm
+/sources/
+*.tar.gz
