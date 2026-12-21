@@ -412,12 +412,27 @@ fn startup_motion_burst_drains_and_the_guest_can_open_a_menu() -> Result<()> {
         .unwrap();
     assert!(presentation::key(&mut m.devices, 129, true)?); // yellow/menu button
     let mut copies = 0;
+    // With faster drawing the guest reaches the next collection inside
+    // this window. Recovery is part of execution. Count only mutator
+    // copies and keep the same total step budget, including GC.
     for _ in 0..20_000_000 {
-        ensure!(m.step()? == Step::Retired, "guest stopped at {}", m.cpu.pc);
-        if m.cpu.pc == loaded.symbols["bb_success"] as u16 {
+        let step = m.step()?;
+        ensure!(
+            matches!(
+                step,
+                Step::Retired | Step::RecoveryEntered | Step::RecoveryReturned
+            ),
+            "guest stopped at {} ({step:?})",
+            m.cpu.pc
+        );
+        if step == Step::Retired
+            && !m.recovering()
+            && m.cpu.pc == loaded.symbols["bb_success"] as u16
+        {
             copies += 1;
         }
     }
+    ensure!(!m.recovering(), "menu did not finish recovery");
     assert!(copies > 0, "guest did not draw a menu after the burst");
     let after = m
         .devices
