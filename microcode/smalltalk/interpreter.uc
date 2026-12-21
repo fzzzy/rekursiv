@@ -492,13 +492,14 @@ quick_store_receiver:
 .map 129, extended
 .nam 130, 130, 0
 .map 130, extended
+; Extended sends carry their super flag. Extensions stay in the stream.
 .nam 131, 131, 0
 .map 131, send_single
 .nam 132, 132, 0
 .map 132, send_double
-.nam 133, 133, 0
+.nam 133, 133, 1
 .map 133, send_single
-.nam 134, 134, 0
+.nam 134, 134, 1
 .map 134, send_double
 .nam 135, 135, 0
 .map 135, pop
@@ -518,69 +519,70 @@ quick_store_receiver:
 .map 142, unsupported
 .nam 143, 143, 0
 .map 143, unsupported
-.nam 144, 144, 0
+; Short offsets, then the high part of each long offset.
+.nam 144, 144, 1
 .map 144, short_jump
-.nam 145, 145, 0
+.nam 145, 145, 2
 .map 145, short_jump
-.nam 146, 146, 0
+.nam 146, 146, 3
 .map 146, short_jump
-.nam 147, 147, 0
+.nam 147, 147, 4
 .map 147, short_jump
-.nam 148, 148, 0
+.nam 148, 148, 5
 .map 148, short_jump
-.nam 149, 149, 0
+.nam 149, 149, 6
 .map 149, short_jump
-.nam 150, 150, 0
+.nam 150, 150, 7
 .map 150, short_jump
-.nam 151, 151, 0
+.nam 151, 151, 8
 .map 151, short_jump
-.nam 152, 152, 0
+.nam 152, 152, 1
 .map 152, short_conditional
-.nam 153, 153, 0
+.nam 153, 153, 2
 .map 153, short_conditional
-.nam 154, 154, 0
+.nam 154, 154, 3
 .map 154, short_conditional
-.nam 155, 155, 0
+.nam 155, 155, 4
 .map 155, short_conditional
-.nam 156, 156, 0
+.nam 156, 156, 5
 .map 156, short_conditional
-.nam 157, 157, 0
+.nam 157, 157, 6
 .map 157, short_conditional
-.nam 158, 158, 0
+.nam 158, 158, 7
 .map 158, short_conditional
-.nam 159, 159, 0
+.nam 159, 159, 8
 .map 159, short_conditional
 .nam 160, 160, 0
 .map 160, long_jump
-.nam 161, 161, 0
+.nam 161, 161, 256
 .map 161, long_jump
-.nam 162, 162, 0
+.nam 162, 162, 512
 .map 162, long_jump
-.nam 163, 163, 0
+.nam 163, 163, 768
 .map 163, long_jump
-.nam 164, 164, 0
+.nam 164, 164, 1024
 .map 164, long_jump
-.nam 165, 165, 0
+.nam 165, 165, 1280
 .map 165, long_jump
-.nam 166, 166, 0
+.nam 166, 166, 1536
 .map 166, long_jump
-.nam 167, 167, 0
+.nam 167, 167, 1792
 .map 167, long_jump
 .nam 168, 168, 0
 .map 168, long_conditional
-.nam 169, 169, 0
+.nam 169, 169, 256
 .map 169, long_conditional
-.nam 170, 170, 0
+.nam 170, 170, 512
 .map 170, long_conditional
-.nam 171, 171, 0
+.nam 171, 171, 768
 .map 171, long_conditional
 .nam 172, 172, 0
 .map 172, long_conditional
-.nam 173, 173, 0
+.nam 173, 173, 256
 .map 173, long_conditional
-.nam 174, 174, 0
+.nam 174, 174, 512
 .map 174, long_conditional
-.nam 175, 175, 0
+.nam 175, 175, 768
 .map 175, long_conditional
 .nam 176, 176, 0
 .map 176, arithmetic
@@ -646,6 +648,7 @@ quick_store_receiver:
 .map 206, send_special
 .nam 207, 207, 0
 .map 207, send_special
+; Literal sends carry their argument counts.
 .nam 208, 208, 0
 .map 208, send_literal
 .nam 209, 209, 0
@@ -678,67 +681,67 @@ quick_store_receiver:
 .map 222, send_literal
 .nam 223, 223, 0
 .map 223, send_literal
-.nam 224, 224, 0
+.nam 224, 224, 1
 .map 224, send_literal
-.nam 225, 225, 0
+.nam 225, 225, 1
 .map 225, send_literal
-.nam 226, 226, 0
+.nam 226, 226, 1
 .map 226, send_literal
-.nam 227, 227, 0
+.nam 227, 227, 1
 .map 227, send_literal
-.nam 228, 228, 0
+.nam 228, 228, 1
 .map 228, send_literal
-.nam 229, 229, 0
+.nam 229, 229, 1
 .map 229, send_literal
-.nam 230, 230, 0
+.nam 230, 230, 1
 .map 230, send_literal
-.nam 231, 231, 0
+.nam 231, 231, 1
 .map 231, send_literal
-.nam 232, 232, 0
+.nam 232, 232, 1
 .map 232, send_literal
-.nam 233, 233, 0
+.nam 233, 233, 1
 .map 233, send_literal
-.nam 234, 234, 0
+.nam 234, 234, 1
 .map 234, send_literal
-.nam 235, 235, 0
+.nam 235, 235, 1
 .map 235, send_literal
-.nam 236, 236, 0
+.nam 236, 236, 1
 .map 236, send_literal
-.nam 237, 237, 0
+.nam 237, 237, 1
 .map 237, send_literal
-.nam 238, 238, 0
+.nam 238, 238, 1
 .map 238, send_literal
-.nam 239, 239, 0
+.nam 239, 239, 1
 .map 239, send_literal
-.nam 240, 240, 0
+.nam 240, 240, 2
 .map 240, send_literal
-.nam 241, 241, 0
+.nam 241, 241, 2
 .map 241, send_literal
-.nam 242, 242, 0
+.nam 242, 242, 2
 .map 242, send_literal
-.nam 243, 243, 0
+.nam 243, 243, 2
 .map 243, send_literal
-.nam 244, 244, 0
+.nam 244, 244, 2
 .map 244, send_literal
-.nam 245, 245, 0
+.nam 245, 245, 2
 .map 245, send_literal
-.nam 246, 246, 0
+.nam 246, 246, 2
 .map 246, send_literal
-.nam 247, 247, 0
+.nam 247, 247, 2
 .map 247, send_literal
-.nam 248, 248, 0
+.nam 248, 248, 2
 .map 248, send_literal
-.nam 249, 249, 0
+.nam 249, 249, 2
 .map 249, send_literal
-.nam 250, 250, 0
+.nam 250, 250, 2
 .map 250, send_literal
-.nam 251, 251, 0
+.nam 251, 251, 2
 .map 251, send_literal
-.nam 252, 252, 0
+.nam 252, 252, 2
 .map 252, send_literal
-.nam 253, 253, 0
+.nam 253, 253, 2
 .map 253, send_literal
-.nam 254, 254, 0
+.nam 254, 254, 2
 .map 254, send_literal
-.nam 255, 255, 0
+.nam 255, 255, 2
 .map 255, send_literal

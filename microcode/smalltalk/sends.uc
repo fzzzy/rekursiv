@@ -56,19 +56,14 @@
 ; Failed lookup constructs a guest Message through messages.uc. Only a missing
 ; doesNotUnderstand: handler stops with status 6. Argument mismatch uses status 7.
 
-; Opcodes 208..255: low nibble selects literal; (opcode-208)>>4 is arity.
+; Opcodes 208..255: low nibble selects literal. NAM supplies arity.
 send_literal:
     ra=13, s=Bus, d=15, alu=And, rb=4, ldrb
-    ra=13, s=Branch, brch=208, alu=Sub, cin=One, shift=Right, rb=1, ldrb
-    ra=1, s=Branch, brch=29, alu=Rotate, rb=1, ldrb
-    ra=1, s=Bus, d=0x1fffffff, alu=And, rb=1, ldrb
+    d=Namarg, r=Bus, rb=1, ldrb
     d=0, r=Bus, rb=2, ldrb, seq=Jump, brch=send_selector
 ; 131/133 use one extension: low5 literal index, high3 arity; 133 is super.
 send_single:
-    ra=13, s=Branch, brch=133, alu=Sub, cin=One, flags
-    d=0, r=Bus, rb=2, ldrb
-    seq=ConditionalJump, cc=!Zero, brch=single_fetch
-    d=1, r=Bus, rb=2, ldrb
+    d=Namarg, r=Bus, rb=2, ldrb
 single_fetch:
     d=single_descriptor, r=Bus, rb=7, ldrb, seq=Jump, brch=fetch_byte
 single_descriptor:
@@ -78,10 +73,7 @@ single_descriptor:
     seq=Jump, brch=send_selector
 ; 132/134 use two extension bytes: arity then literal index; 134 is super.
 send_double:
-    ra=13, s=Branch, brch=134, alu=Sub, cin=One, flags
-    d=0, r=Bus, rb=2, ldrb
-    seq=ConditionalJump, cc=!Zero, brch=double_fetch
-    d=1, r=Bus, rb=2, ldrb
+    d=Namarg, r=Bus, rb=2, ldrb
 double_fetch:
     d=double_arguments, r=Bus, rb=7, ldrb, seq=Jump, brch=fetch_byte
 double_arguments:

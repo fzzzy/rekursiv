@@ -280,3 +280,18 @@ and every phase image matched. This changes no board RAM or logic.
 The emulator stages patches until publication. The R6 writes its visible
 frame during upload, so tearing remains possible. Direct mapping stays
 unimplemented and physical tearing has not been measured.
+
+### Predecoding in the standard dispatch table
+
+The 256 opcode entries can specialize the immutable part of an
+instruction without per-method residency or an extra guard. Store
+literal-send arity, the extended-send super flag, short branch offsets
+and shifted high bytes of long branches as NAM operands. Read low
+offset bytes and selector descriptors live. Unconditional backward
+branches subtract the 1,024 bias before adding the extension.
+The ordinary and guarded interpreters share the table.
+
+After display coalescing this removed 17 control words and 587,641
+retirements. The interactive run went from 200.565 to 200.075
+estimated cycles per bytecode at 4,485 control words. The recorded
+clock run retained all dispatches, inputs and pixels.

@@ -3,31 +3,22 @@
 ; offsets are (opcode & 3)*256+extension; all are relative to advanced IP.
 ;
 short_jump:
-    ra=13, s=Bus, d=7, alu=And, rb=1, ldrb
-    ra=1, s=Branch, brch=1, alu=Add, rb=1, ldrb
-    seq=Jump, brch=apply_jump
+    d=Namarg, r=Bus, rb=1, ldrb, seq=Jump, brch=apply_jump
 short_conditional:
-    ra=13, s=Bus, d=7, alu=And, rb=1, ldrb
-    ra=1, s=Branch, brch=1, alu=Add, rb=1, ldrb
-    seq=Jump, brch=conditional
+    d=Namarg, r=Bus, rb=1, ldrb, seq=Jump, brch=conditional
+; NAM holds the unsigned high part already shifted left by eight.
+; Subtract the bias only for unconditional jumps. Read the low byte
+; through the normal stream so bounds, faults and mutations still apply.
 long_jump:
+    d=Namarg, r=Bus, s=Branch, brch=1024, alu=Sub, cin=One, rb=1, ldrb
     d=long_decoded, r=Bus, rb=7, ldrb, seq=Jump, brch=fetch_byte
 long_decoded:
-    ra=13, s=Bus, d=7, alu=And, rb=1, ldrb
-    ra=1, s=Branch, brch=4, alu=Sub, cin=One, rb=1, ldrb
-    seq=Jump, brch=scale_offset
+    ra=0, rb=1, alu=Add, ldrb, seq=Jump, brch=apply_jump
 long_conditional:
+    d=Namarg, r=Bus, rb=1, ldrb
     d=long_cond_decoded, r=Bus, rb=7, ldrb, seq=Jump, brch=fetch_byte
 long_cond_decoded:
-    ra=13, s=Bus, d=3, alu=And, rb=1, ldrb
-scale_offset:
-    ; Rotate then discard the wrapped byte: exact 32-bit left shift by eight,
-    ; including negative backward-branch offsets.
-    ra=1, s=Branch, brch=8, alu=Rotate, rb=1, ldrb
-    ra=1, s=Bus, d=0xffffff00, alu=And, rb=1, ldrb
-    ra=0, rb=1, alu=Add, ldq, ldrb
-    ra=13, s=Branch, brch=168, alu=Sub, cin=One, flags
-    seq=ConditionalJump, cc=Sign, brch=apply_jump
+    ra=0, rb=1, alu=Add, ldrb
 ; peek leaves selected caller/top slot intact. Only full TRUE/FALSE identities
 ; are accepted. A non-Boolean sends the profile's mustBeBoolean selector without popping.
 conditional:
