@@ -80,9 +80,8 @@ fn profile_bitblt_microcode() -> Result<()> {
             let pixels = expected(&image, &case);
             let mut m = profile_machine(&image)?;
             let mut phase = None;
-            let mut validated = false;
-            let mut snapshot = false;
-            let mut counts = [[0u64; 3]; 5];
+
+            let mut counts = [[0u64; 6]; 5];
             let mut completed = 0;
             for _ in 0..5_000_000 {
                 if m.cpu.halted {
@@ -94,23 +93,18 @@ fn profile_bitblt_microcode() -> Result<()> {
                         phase = Some(0);
                     }
                     if pc == address("bb_preflight_done") {
-                        validated = true;
                         phase = Some(0);
                     }
                     if pc == address("bb_stage_allocate") {
-                        snapshot = true;
                         phase = Some(2);
                     }
-                    if pc == address("bb_pass_start") {
-                        phase = Some(if !validated {
-                            1
-                        } else if snapshot {
-                            2
-                        } else {
-                            3
-                        });
+                    if pc == address("bb_clip") {
+                        phase = Some(1);
                     }
-                    if pc == address("bb_staged") {
+                    if pc == address("bb_general_direct")
+                        || pc == address("bb_draw_start")
+                        || pc == address("bb_staged")
+                    {
                         phase = Some(3);
                     }
                     if pc == address("bb_refresh") {
@@ -126,6 +120,9 @@ fn profile_bitblt_microcode() -> Result<()> {
                     m.stats.retired,
                     m.stats.object_commands,
                     m.stats.device_requests,
+                    m.stats.objekt.field_reads,
+                    m.stats.objekt.field_writes,
+                    m.cycle_estimate().unwrap().cycles().total(),
                 ];
                 m.step()?;
                 if let Some(p) = phase {
@@ -133,8 +130,11 @@ fn profile_bitblt_microcode() -> Result<()> {
                         m.stats.retired,
                         m.stats.object_commands,
                         m.stats.device_requests,
+                        m.stats.objekt.field_reads,
+                        m.stats.objekt.field_writes,
+                        m.cycle_estimate().unwrap().cycles().total(),
                     ];
-                    for k in 0..3 {
+                    for k in 0..6 {
                         counts[p][k] += after[k] - before[k];
                     }
                 }
@@ -179,9 +179,9 @@ fn profile_bitblt_microcode() -> Result<()> {
                 );
             }
             let phases: serde_json::Map<String, serde_json::Value> =
-                ["setup", "validation", "snapshot", "merge", "presentation"].into_iter().enumerate()
+                ["setup", "clipping", "snapshot", "merge", "presentation"].into_iter().enumerate()
                 .map(|(n, phase)| (phase.to_owned(), serde_json::json!({
-                    "instructions": counts[n][0], "object_commands": counts[n][1], "device_requests": counts[n][2]
+                    "instructions": counts[n][0], "object_commands": counts[n][1], "device_requests": counts[n][2], "reads":counts[n][3],"writes":counts[n][4],"estimated_cycles":counts[n][5]
                 }))).collect();
             rows.push(
                 serde_json::json!({"case": name, "display": display, "phases": phases,
@@ -201,5 +201,8 @@ fn profile_bitblt_microcode() -> Result<()> {
 fn profile_machine(image: &source::Image) -> Result<Machine> {
     let mut device = bitmap_device();
     device.display_bitmap = Some(rekursiv_sim::device::Bitmap::new(256, 128));
-    native_machine(image, device, |_| {}, 65_536, 65_536, false)
+    let mut m = native_machine(image, device, |_| {}, 65_536, 65_536, false)?;
+    m.objekt_metrics_enabled = true;
+    m.enable_cycle_estimate(rekursiv_emulator::timing::Config::DRAM)?;
+    Ok(m)
 }

@@ -31,8 +31,8 @@
 ; ESTK is a private rooted frame during this primitive (SP=31). Slot 0 is
 ; validation scratch. 1..3 Forms; 4 rule; 5..14 the ten rectangle fields;
 ; 15/16 destination/source strides; 17..20 Form dimensions; 21 staged source;
-; 22 words/row; 23 first destination word; 24 pass (1 general direct, 2 snapshot,
-; 5/6/7 draw loop forward/bottom-up/right-to-left); 25/26 edge masks;
+; 22 words/row; 23 first destination word; 24 pass (2 snapshot,
+; 5/6/7 fill or draw forward/bottom-up/right-to-left); 25/26 edge masks;
 ; 27/28 saved IP/SP; 29 failure continuation; 30 Form validation continuation;
 ; 31 staged word count. VR0..2 retain caller state, VR6 receiver, VR7 method.
 ; VR3/4/5 hold destination/source/halftone bitmaps. No reference lives solely
@@ -244,27 +244,13 @@ bb_mask_ready:
     ra=2, shift=ArithmeticRight, estk=Alu
     d=0, esp=Bus
     ra=3, estk=Alu
-    ; Pass 1 draws directly. Pass 2 snapshots sources only when bits alias.
+    ; Only hazardous aliases need a snapshot.
     seq=Jump, brch=bb_preflight_done
 bb_pass_start:
     d=0, r=Bus, rb=8, ldrb
     d=2, r=Bus, rb=10, ldrb
 bb_stage_row:
-    ; Cache numeric row bases once, instead of rereading frame slots and
-    ; multiplying for every word. R0=destination component, R1=source word.
-    d=6, esp=Bus
-    estk=Read
-    d=Estk, r=Bus, rb=2, ldrb
-    ra=8, rb=2, alu=Add, ldq, ldrb
-    d=15, esp=Bus
-    estk=Read
-    d=Estk, r=Bus, rb=3, ldrb
-    ra=2, rb=3, alu=MultiplyUnsigned
-    alu=ProductLow, rb=0, ldrb
-    d=23, esp=Bus
-    estk=Read
-    ra=0, s=Bus, d=Estk, alu=Add, rb=0, ldrb
-    ra=0, s=Branch, brch=2, alu=Add, rb=0, ldrb
+    ; Snapshot only the source. Destination addressing waits for merge.
     d=10, esp=Bus
     estk=Read
     d=Estk, r=Bus, rb=2, ldrb
@@ -320,27 +306,6 @@ bb_source_second:
     ra=12, s=Bus, d=65535, alu=And, rb=12, ldrb
 bb_stage_mask:
     ra=14, rb=12, alu=And, ldq, ldrb
-    d=24, esp=Bus
-    estk=Read
-    d=Estk, r=Bus, rb=2, ldrb
-    ra=2, s=Branch, brch=2, alu=Sub, cin=One, flags
-    seq=ConditionalJump, cc=Zero, brch=bb_stage_store
-    ; Resolve the destination word for the direct path.
-    ra=0, rb=9, alu=Add, ldq
-    r=Q, rb=11, ldrb
-    read=Vr, vr=3
-    d=Object, page=Fetch
-    d=Register, ra=11, idx=Load, prepare
-    mem=Read, prepared
-    d=Object, r=Bus, rb=3, ldrb
-; Read the cached rule target and branch into the fixed-width rule table. Keep
-; prepared destination address across all local Boolean and edge-mask work.
-bb_direct_merge:
-    d=4, esp=Bus
-    estk=Read
-    d=Estk, r=Bus, rb=13, ldrb
-    ra=12, rb=2, ldrb
-    d=Register, ra=13, seq=Bus
 bb_stage_store:
     d=21, esp=Bus
     estk=Read
@@ -363,16 +328,12 @@ bb_stage_next:
     d=Estk, r=Bus, rb=2, ldrb
     ra=8, rb=2, alu=Sub, cin=One, flags
     seq=ConditionalJump, cc=!Zero, brch=bb_stage_row
-    d=24, esp=Bus
-    estk=Read
-    d=Estk, r=Bus, s=Branch, brch=1, alu=Sub, cin=One, flags
-    seq=ConditionalJump, cc=Zero, brch=bb_refresh
     seq=Jump, brch=bb_staged
 bb_preflight_done:
     ; Compare storage identities, not Form identities. A halftone sharing the
     ; destination's storage, or a source sharing it with a different stride,
     ; is staged through a temporary object (pass 2). A copy without a source
-    ; uses the general direct pass (1). Every other copy uses the draw loop
+    ; uses the fill loop. Every other copy uses the draw loop
     ; below, in an order that needs no staging (passes 5, 6 and 7).
     read=Vr, vr=3
     d=Object, ldsym
@@ -421,8 +382,68 @@ bb_draw_back:
     d=24, esp=Bus
     d=7, estk=Bus, seq=Jump, brch=bb_draw_start
 bb_general_direct:
+    ; No source, and any halftone is disjoint. Keep the clipped stride,
+    ; height, word count, rule and absolute Y across rows. Use the draw
+    ; continuation for both edges, including single-word rectangles.
     d=24, esp=Bus
-    d=1, estk=Bus, seq=Jump, brch=bb_pass_start
+    d=5, estk=Bus
+    d=bb_fill_next, r=Bus, rb=15, ldrb
+    d=15, esp=Bus
+    estk=Read
+    d=Estk, r=Bus, rb=1, ldrb
+    d=6, esp=Bus
+    estk=Read
+    d=Estk, r=Bus, rb=10, ldrb
+    ra=10, rb=1, alu=MultiplyUnsigned
+    alu=ProductLow, rb=0, ldrb
+    d=23, esp=Bus
+    estk=Read
+    ra=0, s=Bus, d=Estk, alu=Add, rb=0, ldrb
+    ra=0, s=Branch, brch=2, alu=Add, rb=0, ldrb
+    d=8, esp=Bus
+    estk=Read
+    d=Estk, r=Bus, rb=11, ldrb
+    d=22, esp=Bus
+    estk=Read
+    d=Estk, r=Bus, rb=6, ldrb
+    d=4, esp=Bus
+    estk=Read
+    d=Estk, r=Bus, rb=7, ldrb
+    ra=7, s=Branch, brch=bb_rule3, alu=Sub, cin=One, rb=12, ldrb
+bb_fill_row:
+    d=0, r=Bus, rb=9, ldrb
+    d=65535, r=Bus, rb=14, ldrb
+    d=NIL, ldsym, read=Vr, vr=5
+    d=Object, seq=ConditionalJump, cc=Symbol, brch=bb_fill_select
+    d=Object, page=Fetch, ra=10, s=Branch, brch=15, alu=And, rb=2, ldrb
+    ra=2, s=Branch, brch=2, alu=Add, ldq
+    d=Q, idx=Load
+    mem=Read
+    d=Object, r=Bus, s=Branch, brch=65535, alu=And, rb=14, ldrb
+bb_fill_select:
+    read=Vr, vr=3
+    d=Object, page=Fetch
+bb_fill_merge:
+    ra=0, rb=9, alu=Add, ldq
+    d=Q, idx=Load, prepare
+    mem=Read, prepared, ra=14, rb=2, ldrb
+    d=Object, r=Bus, rb=3, ldrb
+    d=Register, ra=7, seq=Bus
+bb_fill_next:
+    ra=9, s=Branch, brch=1, alu=Add, rb=9, ldrb
+    ra=9, rb=6, alu=Sub, cin=One, flags
+    ra=12, flags, seq=ConditionalJump, cc=Zero, brch=bb_fill_advance
+    seq=ConditionalJump, cc=!Zero, brch=bb_fill_merge
+    ; Interior rule 3 covers every pixel. No destination read or mask.
+    ra=9, s=Branch, brch=1, alu=Add, ldq
+    r=Q, s=Register, rb=6, alu=Sub, cin=One, flags
+    ra=0, rb=9, alu=Add, ldq, seq=ConditionalJump, cc=Zero, brch=bb_fill_merge
+    d=Q, idx=Load
+    d=Register, ra=14, mem=Write, seq=Jump, brch=bb_fill_next
+bb_fill_advance:
+    ra=11, s=Branch, brch=1, alu=Sub, cin=One, rb=11, ldrb, flags
+    ra=1, rb=0, alu=Add, ldrb, seq=ConditionalJump, cc=Zero, brch=bb_refresh
+    ra=10, s=Bus, d=1, alu=Add, rb=10, ldrb, seq=Jump, brch=bb_fill_row
 
 ; The draw loop. Each source word is read once and carried in R10 as half of
 ; the next window. Registers: R0 destination component of the row's first
@@ -782,8 +803,6 @@ bb_write:
     estk=Read
     d=Estk, r=Bus, s=Branch, brch=5, alu=Sub, cin=One, flags
     seq=ConditionalJump, cc=!Sign, brch=bb_draw_continue
-    d=Estk, r=Bus, s=Branch, brch=1, alu=Sub, cin=One, flags
-    seq=ConditionalJump, cc=Zero, brch=bb_stage_next
     ra=10, s=Branch, brch=1, alu=Add, rb=10, ldrb
     ra=11, s=Branch, brch=1, alu=Add, rb=11, ldrb
     ra=9, s=Branch, brch=1, alu=Add, rb=9, ldrb

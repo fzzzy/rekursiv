@@ -69,13 +69,23 @@ fn main() -> Result<()> {
     )?;
     let m = &mut loaded.machine;
     let pc = |label: &str| loaded.symbols[label] as usize;
-    m.devices = presentation::workstation(0, 1000);
+    let timeline = env::var_os("REPLAY_CLOCK").map(fs::read).transpose()?;
+    let mut times = Vec::with_capacity(4 * LIMIT);
+    if let Some(t) = &timeline {
+        ensure!(t.len() == 4 * LIMIT, "bad timeline length");
+    }
+    let clock = if timeline.is_some() {
+        "recorded"
+    } else {
+        "1000ticks/ms"
+    };
+    m.devices = presentation::workstation(0, if timeline.is_some() { u64::MAX } else { 1000 });
     m.objekt_metrics_enabled = true;
     m.enable_cycle_estimate(timing::Config::DRAM)?;
     let rev = std::process::Command::new("git")
         .args(["describe", "--always", "--dirty"])
         .output()?;
-    println!("{} revision={} image={IMAGE_SHA256} screen=640x480 memory=8388608 pager=32768 first_id={} clock=1000ticks/ms control_words={}",
+    println!("{} revision={} image={IMAGE_SHA256} screen=640x480 memory=8388608 pager=32768 first_id={} clock={clock} control_words={}",
         args[0],String::from_utf8_lossy(&rev.stdout).trim(),m.objekt.next_identity,
         m.image().code[..boot::COLLECTOR_ENTRY as usize].iter().flatten().count());
     let mut hits = vec![0u64; m.image().code.len()];
@@ -99,6 +109,14 @@ fn main() -> Result<()> {
     while n < LIMIT {
         let at = m.cpu.pc as usize;
         let guest = !m.recovering();
+        if guest && at == decoded && injected != Some(n) {
+            let device = m.devices.clocks.as_mut().unwrap();
+            if let Some(t) = &timeline {
+                let ms = u32::from_le_bytes(t[4 * n..4 * n + 4].try_into()?) as u64;
+                device.set_time(ms / 1000, (ms % 1000) as u16, ms);
+            }
+            times.extend((device.monotonic_ms as u32).to_le_bytes());
+        }
         if interactive && guest && at == decoded && injected != Some(n) {
             injected = Some(n);
             if n == 300_000 {
@@ -191,6 +209,7 @@ fn main() -> Result<()> {
         );
     }
     fs::create_dir_all(&out)?;
+    fs::write(out.join("clock"), times)?;
     for (file, data, size) in [("dispatch", &trace, 13), ("pixels", &frames, 640 * 480 / 8)] {
         println!("{file} sha256={}", checksum(data));
         let path = out.join(file);

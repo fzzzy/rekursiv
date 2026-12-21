@@ -77,3 +77,31 @@ visible, including edits through aliases.
 Together these changes reduce the interactive run from 92,711,215 to
 91,397,835 retirements, 208.229 to 207.435 estimated cycles per bytecode,
 and 4,490 to 4,479 control words. Both replay traces and frames match.
+
+## BitBlt
+
+Each run also writes a clock file with the milliseconds observed before
+each decode. When traces differ, repeat the experiment with the original
+clock samples. This diagnostic freezes time between samples. It supplies
+no execution results and is separate from the normal clock measurement.
+
+```sh
+REPLAY_CLOCK=target/reference/clock replay interactive target/fixed target/reference
+cargo test --locked --profile quick -p rekursiv-smalltalk --test sends -- \
+    profile_bitblt_microcode --ignored --nocapture
+```
+
+For a 256 by 128 rule 3 fill, the draw phase fell from 51.94 to 12.57
+instructions and 64.94 to 19.32 estimated cycles per 16-bit word.
+Reads fell from 2,048 to 256 and writes stayed at 2,048. The halftone
+fixture fell from 106,888 to 60,056 instructions. Aligned, shifted,
+text and scrolling draw counts were unchanged. The profiler checks
+guest pixels and registered display words against an independent oracle.
+
+Under the normal clock the interactive run retired 84,285,807 words
+at 200.597 estimated cycles per bytecode. Dispatch 440,008 first
+differed after the key at 440,000, following opcode 188 in method
+0xa000000462. The faster fill changes event timestamps. Replaying the
+pre-fill clock restored all 1,200,000 dispatches and all phase pixels
+at 84,280,738 retirements and 200.571 estimated cycles per bytecode.
+All phase pixels matched under the normal clock too.
