@@ -162,6 +162,7 @@ each. I’d especially welcome evidence about that control stack.
 
 - [Historical evidence and open questions](docs/history.md) compares the book,
   the delivered HADES systems and this implementation.
+- [Workstation replay](docs/performance.md) measures startup, typing, menus and idle time.
 - [Emulator and Smalltalk-80](docs/emulator.md) explains how to use a local
   Xerox Version 2 image, including a repeatable headless run.
 - [MEGA65 R6](docs/mega65.md) covers board simulation, the SD card and hardware.

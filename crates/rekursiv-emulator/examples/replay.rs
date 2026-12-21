@@ -1,0 +1,221 @@
+//! Deterministic workstation replay. See docs/performance.md.
+use eyre::{ensure, Result};
+use rekursiv_asm::processor::Seq;
+use rekursiv_emulator::{boot, presentation, timing, Machine, Statistics, Step};
+use rekursiv_smalltalk::{checksum, IMAGE_SHA256};
+use std::{env, fs, path::PathBuf, time::Instant};
+
+const LIMIT: usize = 1_200_000;
+const TRACE: &str = "b6b42ecdc4e52381e85ef30fde9669656ae1e665604819dd3ab04a4f06c8cd72";
+
+fn cycles(m: &Machine) -> u64 {
+    m.cycle_estimate().unwrap().cycles().total()
+}
+
+#[derive(Default)]
+struct Phase {
+    stats: Statistics,
+    cycles: u64,
+    sends: u64,
+    count: usize,
+}
+
+impl Phase {
+    fn finish(&mut self, name: &str, m: &Machine, sends: u64, n: usize) {
+        let a = self.stats;
+        let b = m.stats;
+        let words = (n - self.count) as f64;
+        println!("{name} end={n} retired/bc={:.3} estimated_cycles/bc={:.3} sends={} reads={} writes={} collisions={} saved_words={} gc_instructions={}",
+            (b.retired-a.retired) as f64/words, (cycles(m)-self.cycles) as f64/words,
+            sends-self.sends, b.objekt.field_reads-a.objekt.field_reads, b.objekt.field_writes-a.objekt.field_writes,
+            b.objekt.fetch.collision_misses-a.objekt.fetch.collision_misses,
+            b.objekt.store_writes-a.objekt.store_writes, b.collector_retired-a.collector_retired);
+        *self = Self {
+            stats: b,
+            cycles: cycles(m),
+            sends,
+            count: n,
+        };
+    }
+}
+
+fn main() -> Result<()> {
+    let args: Vec<_> = env::args().skip(1).collect();
+    ensure!(
+        (2..=3).contains(&args.len()) && matches!(args[0].as_str(), "idle" | "interactive"),
+        "usage: replay interactive|idle OUTPUT_DIR [REFERENCE_DIR]"
+    );
+    let interactive = args[0] == "interactive";
+    let out = PathBuf::from(&args[1]);
+    let root = PathBuf::from(env::var("REKURSIV_ST80_DIR")?);
+    let xerox = fs::read_to_string(root.join("trace2"))?;
+    ensure!(checksum(xerox.as_bytes()) == TRACE);
+    let expected: Vec<u8> = xerox
+        .lines()
+        .filter_map(|l| {
+            l.strip_prefix("Bytecode <")?
+                .split_once('>')?
+                .0
+                .parse()
+                .ok()
+        })
+        .collect();
+    ensure!(expected.len() == 499);
+    let mut loaded = boot::smalltalk_with_display(
+        &fs::read(root.join("VirtualImage"))?,
+        8_388_608,
+        32_768,
+        (640, 480),
+    )?;
+    let m = &mut loaded.machine;
+    let pc = |label: &str| loaded.symbols[label] as usize;
+    m.devices = presentation::workstation(0, 1000);
+    m.objekt_metrics_enabled = true;
+    m.enable_cycle_estimate(timing::Config::DRAM)?;
+    let rev = std::process::Command::new("git")
+        .args(["describe", "--always", "--dirty"])
+        .output()?;
+    println!("{} revision={} image={IMAGE_SHA256} screen=640x480 memory=8388608 pager=32768 first_id={} clock=1000ticks/ms control_words={}",
+        args[0],String::from_utf8_lossy(&rev.stdout).trim(),m.objekt.next_identity,
+        m.image().code[..boot::COLLECTOR_ENTRY as usize].iter().flatten().count());
+    let mut hits = vec![0u64; m.image().code.len()];
+    let dispatch: Vec<_> = m
+        .image()
+        .code
+        .iter()
+        .map(|i| i.is_some_and(|i| i.seq == Seq::Dispatch))
+        .collect();
+    let mut trace = Vec::with_capacity(LIMIT * 13);
+    let mut frames = Vec::new();
+    let mut phase = Phase::default();
+    let mut n = 0;
+    let mut pending = None;
+    let mut responses = 0;
+    let started = Instant::now();
+    let decoded = pc("decoded");
+    let success = pc("bb_success");
+    let sends = pc("send_prepare");
+    let mut injected = None;
+    while n < LIMIT {
+        let at = m.cpu.pc as usize;
+        let guest = !m.recovering();
+        if interactive && guest && at == decoded && injected != Some(n) {
+            injected = Some(n);
+            if n == 300_000 {
+                presentation::pointer(&mut m.devices, 300, 100);
+            }
+            let typing = (340_000..=790_000).contains(&n) && (n - 340_000) % 50_000 == 0;
+            if typing || matches!(n, 870_000 | 1_060_000) {
+                if typing {
+                    for down in [true, false] {
+                        ensure!(presentation::key(&mut m.devices, 97, down)?);
+                    }
+                } else {
+                    ensure!(presentation::key(&mut m.devices, 129, n == 870_000)?);
+                }
+                ensure!(pending.is_none(), "no display change after prior input");
+                pending = Some((
+                    n,
+                    cycles(m),
+                    m.devices
+                        .display_bitmap
+                        .as_ref()
+                        .unwrap()
+                        .visible
+                        .clone()
+                        .unwrap(),
+                ));
+            }
+        }
+        let step = m.step()?;
+        ensure!(
+            !matches!(step, Step::Halted | Step::Service(_)) && m.stats.retired < 300_000_000,
+            "unexpected stop at {at} after {n}"
+        );
+        if !guest || step != Step::Retired {
+            continue;
+        }
+        hits[at] += 1;
+        if at == success {
+            if let Some((when, start, before)) = &pending {
+                if m.devices.display_bitmap.as_ref().unwrap().visible.as_ref() != Some(before) {
+                    println!(
+                        "input={when} first_changed_blit={n} estimated_response_cycles={}",
+                        cycles(m) - start
+                    );
+                    pending = None;
+                    responses += 1;
+                }
+            }
+        }
+        if !dispatch[at] {
+            continue;
+        }
+        let opcode = m.cpu.rf[0] as u8;
+        if n < expected.len() {
+            ensure!(expected[n] == opcode, "Xerox divergence at {n}");
+        }
+        trace.extend(m.objekt.state.vr[1].bits().to_le_bytes());
+        trace.extend((m.cpu.rf[8] - 1).to_le_bytes());
+        trace.push(opcode);
+        n += 1;
+        let phase_name = match n {
+            300_000 => "startup",
+            340_000 if interactive => "pointer",
+            870_000 if interactive => "typing",
+            1_060_000 if interactive => "menu",
+            LIMIT if interactive => "release",
+            LIMIT => "idle",
+            _ => continue,
+        };
+        phase.finish(phase_name, m, hits[sends], n);
+        let frame = m
+            .devices
+            .display_bitmap
+            .as_ref()
+            .unwrap()
+            .visible
+            .as_ref()
+            .unwrap();
+        ensure!((frame.width, frame.height) == (640, 480));
+        frames.extend(frame.words.iter().flat_map(|w| w.to_le_bytes()));
+    }
+    let input = m.devices.input.as_ref().unwrap();
+    println!("host={:.3}s retired={} collector={} dispatches={n} bitblts={} keys={} motion={} responses={} device_requests={}",started.elapsed().as_secs_f64(),m.stats.retired,m.stats.collector_retired,hits[success],hits[pc("input_key_append")],hits[pc("input_motion_x")],responses,m.stats.device_requests);
+    println!("{}", m.stats.objekt.report(&m.objekt));
+    println!("{}", m.cycle_estimate().unwrap().report(&m.stats, 25.2)?);
+    ensure!(input.is_empty() && input.overruns == 0);
+    if interactive {
+        ensure!(
+            hits[pc("input_key_append")] == 22 && hits[pc("input_motion_x")] > 0 && responses == 12
+        );
+    }
+    fs::create_dir_all(&out)?;
+    for (file, data, size) in [("dispatch", &trace, 13), ("pixels", &frames, 640 * 480 / 8)] {
+        println!("{file} sha256={}", checksum(data));
+        let path = out.join(file);
+        if let Some(dir) = args.get(2) {
+            let reference = PathBuf::from(dir).join(file);
+            let old = fs::read(&reference)?;
+            if old != *data {
+                let index = old
+                    .chunks(size)
+                    .zip(data.chunks(size))
+                    .position(|(a, b)| a != b)
+                    .unwrap_or(old.len().min(data.len()) / size);
+                eyre::bail!("first {file} divergence at zero-based record {index}");
+            }
+        }
+        fs::write(path, data)?;
+    }
+    let mut counts = String::new();
+    for (label, &addr) in &loaded.symbols {
+        if let Some(&count) = hits.get(addr as usize) {
+            if count != 0 {
+                counts.push_str(&format!("{label} {addr} {count}\n"));
+            }
+        }
+    }
+    fs::write(out.join("hits"), counts)?;
+    Ok(())
+}
