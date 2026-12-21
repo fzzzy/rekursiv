@@ -59,6 +59,47 @@ fetch in the exploratory run. All 22 key transitions and one motion
 reached the guest input conversion path. The estimate was 208.528
 cycles per bytecode.
 
+## Review results
+
+The interactive reference runs the b0207f0 interpreter. The candidate
+uses ca6b448 microcode. Both use the [pinned image](smalltalk-image.md),
+SHA-256 cac3a2d9690e8353d9ccfd073b1199bd49b43b5989607032a06a185cd4f23a1c,
+640 by 480, 8,388,608 words and 32,768 pager slots. Each row covers
+1,200,000 bytecodes. The fixed run replays the clock sampled immediately
+before the fill change. That build matched the original dispatch and
+pixel files.
+
+| Run | Mutator instructions | Collector instructions | Estimated cycles/bytecode | Device requests |
+| --- | ---: | ---: | ---: | ---: |
+| Interactive reference | 92,711,332 | 525,414 | 208.528 | 212,493 |
+| Interactive fixed clock | 83,686,864 | 507,647 | 200.075 | 212,014 |
+| Interactive normal clock | 83,692,113 | 507,774 | 200.102 | 212,018 |
+| Idle reference | 85,811,204 | 438,083 | 202.451 | 120,613 |
+| Idle normal clock | 78,831,261 | 429,418 | 196.223 | 120,134 |
+
+Fixed-clock interactive and normal idle results matched their complete
+reference traces. All three candidate runs matched their phase pixels.
+With the normal clock the third key event first changes control flow at
+dispatch 440,008. The reference enters method 0xa000000462 at IP 27,
+opcode 105. The candidate enters 0xa000004602 at IP 9, opcode 112.
+See the [clock check](#bitblt). A normal-clock run and a fixed-clock
+run answer different questions.
+
+For identical guest work, retired mutator instructions per bytecode
+fell from 77.26 to 69.74. At the assumed 25.2 MHz, estimated throughput
+rose from 120,847 to 125,953 bytecodes/s. The median response to the
+ten letter events changed from 332,054 to 330,109 estimated clocks.
+Menu press and release went from 588,788 and 423,063 to 546,914 and
+420,951. The slowest letter still took 2,845,220 clocks. On the normal
+clock the median was 265,386 and the slowest took 2,967,798. These
+figures measure the next changed blit. They exclude scanout.
+
+The opt-in variants below are independent experiments. Measurements
+are relative to the named intermediate builds. The default includes
+the allocation cursor, send and return changes, fill loop, contiguous
+patches and dispatch operands. Review physical timing separately in
+[the board results](mega65.md#clock-experiment).
+
 ## Allocation
 
 Starting at 52,136 on the 32,768-entry board pager reduced fetch
@@ -193,6 +234,8 @@ The guarded_nam test exercises stale bytes and collection without an image.
 
 ## Resident access experiments
 
+These are replay estimates with the final dispatch table and the recorded clock.
+
 Use REKURSIV_MEMORY_PROFILE with the board build and replay. Choose
 one experiment at a time. 0 is the unchanged memory protocol. For
 profiles 1, 4 and 5 the same variable also selects the lockstep RTL.
@@ -200,12 +243,12 @@ The board memory tests use FAST_HITS=1 or WORD_CACHE=1 respectively.
 
 | Profile | Change | Eligible events | Estimated cycles/bytecode |
 | --- | --- | ---: | ---: |
-| 0 | Baseline | — | 200.571 |
-| 1 | Validate and offer unpaged resident RAM request together | 11,373,304 | 191.165 |
-| 2 | Forward BRAM read hit | 6,071,393 | 195.512 |
-| 3 | 32 physical words in distributed RAM | 1,699,748 | 199.155 |
-| 4 | 32 recent pager entries for Fetch | 2,438,229 | 199.014 |
-| 5 | Allow Fetch on a successful read completion | 18,165 | 200.556 |
+| 0 | Baseline | — | 200.075 |
+| 1 | Validate and offer unpaged resident RAM request together | 11,373,304 | 190.669 |
+| 2 | Forward BRAM read hit | 6,071,393 | 195.015 |
+| 3 | 32 physical words in distributed RAM | 1,699,748 | 198.658 |
+| 4 | 32 recent pager entries for Fetch | 2,438,229 | 198.518 |
+| 5 | Allow Fetch on a successful read completion | 18,165 | 200.060 |
 
 The estimator discounts one clock on eligible events, accounting for
 asynchronous overlap. Tags start cold. It omits collector accesses from
@@ -285,7 +328,7 @@ The emulator stages patches until publication. The R6 writes its visible
 frame during upload, so tearing remains possible. Direct mapping stays
 unimplemented and physical tearing has not been measured.
 
-### Predecoding in the standard dispatch table
+## Predecoding in the standard dispatch table
 
 The 256 opcode entries can specialize the immutable part of an
 instruction without per-method residency or an extra guard. Store

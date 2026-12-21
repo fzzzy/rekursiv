@@ -30,6 +30,28 @@ but it does not establish this encoding. Stack offsets, recoverable limit
 faults and paging of these memories remain open. Object paging is a
 separate mechanism, exercised by the [board simulation](mega65.md).
 
+## Workstation experiments
+
+Harland separates NAM, evaluation storage and control storage. The
+[capacity options](performance.md#resident-memories) change the depths
+of resident arrays. The 40-bit evaluation words can hold references.
+The 24-bit control words can hold a Smalltalk return IP. Neither an
+original machine's memory size nor its stack paging policy follows
+from the FPGA's block RAM use.
+
+Pountain's 1988 account describes frequently used Smalltalk methods
+in NAM. Our [method window](performance.md#method-bytes-in-nam) uses
+a byte guard and a direct index. The selector cache, parked contexts,
+[leaf convention](performance.md#leaf-calls-on-logik-stacks), operand
+encoding and BitBlt loop all belong to this interpreter. The normal
+interpreter can run without the optional window or leaf convention.
+Both examples use public controls and ordinary OBJEKT requests.
+
+The [board measurements](mega65.md#clock-experiment) concern this R6's
+MMCM, memory controller and scanout device. The [workload](performance.md)
+uses the Xerox image on our interpreter. Its cycle estimates and the
+board's routed timing say nothing about elapsed time on HADES.
+
 ## Evidence to compare
 
 - Harland and Bruno Beloff, [OBJEKT — a persistent object store with an
