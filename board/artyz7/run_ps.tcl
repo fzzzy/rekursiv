@@ -1,10 +1,6 @@
 # XSDB launcher for Rekursiv Stage 2 on Digilent Arty Z7-20.
 # Usage:
 #   xsdb board/artyz7/run_ps.tcl <BOOT.boo> [REKURSIV.IMG]
-#
-# Programs PL bitstream, runs ps7_init (DDR3 + GP0/HP0 + UART0), downloads
-# BOOT.boo (+ optional REKURSIV.IMG) and the ARM host ELF into DDR3, and
-# starts Cortex-A9 CPU0!
 set here [file dirname [file normalize [info script]]]
 set bit  $here/build_ps/rekursiv_artyz7_ps.bit
 set init $here/build_ps/ps7_init.tcl
@@ -37,20 +33,25 @@ if {$img ne ""} {
 connect
 after 300
 
-# 1. Program PL FPGA fabric
-puts "Programming xc7z020 PL..."
-fpga -file $bit
-
-# 2. Reset APU & run ps7_init (initializes 512 MB DDR3, UART0, GP0/HP0 bridges)
+# 1. Halt CPU0 and run ps7_init BEFORE programming PL (standard Xilinx/Vitis order)
 targets -set -nocase -filter {name =~ "APU*"}
 rst -system
-after 200
+after 500
+targets -set -nocase -filter {name =~ "APU*"}
 source $init
 ps7_init
+
+# 2. Program PL FPGA fabric
+puts "Programming xc7z020 PL..."
+fpga -file $bit
+after 200
+
+# 3. Enable PS-PL level shifters & bridges after PL is configured
+targets -set -nocase -filter {name =~ "APU*"}
 ps7_post_config
 after 100
 
-# 3. Halt ARM CPU0 and write header + boot stream (+ optional REKURSIV.IMG) into DDR3
+# 4. Download boot stream (+ optional REKURSIV.IMG) and ARM firmware into DDR3
 targets -set -nocase -filter {name =~ "ARM*#0"}
 stop
 
@@ -71,19 +72,20 @@ if {$img ne ""} {
 puts "Downloading ARM host firmware $elf..."
 dow $elf
 con
-after 500
+after 1000
 
 # Read back PL bridge status & debug words over AXI GP0 to verify!
-puts "PL MAGIC  : [mrd -value 0x40000014]"
-puts "PL BUILD  : [mrd -value 0x4000000C]"
-puts "PL STATUS : [mrd -value 0x40000000]"
-puts "DEBUG[0]  : [mrd -value 0x40000020]"
-puts "DEBUG[1]  : [mrd -value 0x40000024]"
-puts "DEBUG[2]  : [mrd -value 0x40000028]"
-puts "DEBUG[3]  : [mrd -value 0x4000002C]"
-puts "DEBUG[4]  : [mrd -value 0x40000030]"
-puts "DEBUG[5]  : [mrd -value 0x40000034]"
-puts "DEBUG[7]  : [mrd -value 0x4000003C]"
-puts "HOST[0]   : [mrd -value 0x40000040]"
-puts "HOST[3]   : [mrd -value 0x4000004C]"
-puts "HOST[6]   : [mrd -value 0x40000058]"
+targets -set -nocase -filter {name =~ "APU*"}
+puts [format "PL MAGIC  : 0x%08x" [mrd -value 0x40000014]]
+puts [format "PL BUILD  : 0x%08x" [mrd -value 0x4000000C]]
+puts [format "PL STATUS : 0x%08x" [mrd -value 0x40000000]]
+puts [format "DEBUG[0]  : 0x%08x" [mrd -value 0x40000020]]
+puts [format "DEBUG[1]  : 0x%08x" [mrd -value 0x40000024]]
+puts [format "DEBUG[2]  : 0x%08x" [mrd -value 0x40000028]]
+puts [format "DEBUG[3]  : 0x%08x" [mrd -value 0x4000002C]]
+puts [format "DEBUG[4]  : 0x%08x" [mrd -value 0x40000030]]
+puts [format "DEBUG[5]  : 0x%08x" [mrd -value 0x40000034]]
+puts [format "DEBUG[7]  : 0x%08x" [mrd -value 0x4000003C]]
+puts [format "HOST[0]   : 0x%08x" [mrd -value 0x40000040]]
+puts [format "HOST[3]   : 0x%08x" [mrd -value 0x4000004C]]
+puts [format "HOST[6]   : 0x%08x" [mrd -value 0x40000058]]
