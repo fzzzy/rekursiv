@@ -1,8 +1,12 @@
-## Digilent Arty Z7-20 (xc7z020clg400-1) constraints for Rekursiv HDMI bring-up
+## Digilent Arty Z7-20 (xc7z020clg400-1) constraints for Rekursiv
 
 ## 125 MHz PL System Clock
 set_property -dict { PACKAGE_PIN H16    IOSTANDARD LVCMOS33 } [get_ports { clk_i }]
 create_clock -add -name sys_clk_pin -period 8.00 -waveform {0 4} [get_ports { clk_i }]
+
+## Switches
+set_property -dict { PACKAGE_PIN M20    IOSTANDARD LVCMOS33 } [get_ports { sw_i[0] }]
+set_property -dict { PACKAGE_PIN M19    IOSTANDARD LVCMOS33 } [get_ports { sw_i[1] }]
 
 ## Buttons
 set_property -dict { PACKAGE_PIN D19    IOSTANDARD LVCMOS33 } [get_ports { btn_i[0] }]
