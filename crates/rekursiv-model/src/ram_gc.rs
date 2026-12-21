@@ -116,8 +116,9 @@ impl Model {
 
     /// Compute the expected result of a minor collection: drop every young
     /// object that is unreachable from the roots, the persistence roots, and
-    /// the old objects remembered by the write barrier. Old objects count as
-    /// live and are not traced. Nothing moves; afterwards every object is old.
+    /// old objects queued by persistence, prepared access or the write barrier.
+    /// Other old objects count as live without being traced. Nothing moves,
+    /// and afterwards every object is old.
     ///
     /// # Errors
     ///
@@ -128,11 +129,6 @@ impl Model {
         let source_start = if from_upper { half } else { 0 };
         let mut work = roots.to_vec();
         work.extend(self.state.vr);
-        for p in [self.state.prepared, self.state.stream] {
-            if p.status == Status::Ok {
-                work.push(p.reference);
-            }
-        }
         work.extend(self.classes.iter().flatten().copied());
         if let Some(e) = self.state.selected.get() {
             work.extend([e.reference, e.class]);
@@ -143,16 +139,26 @@ impl Model {
             {
                 return Err(Status::BoundsError);
             }
-            if (e.modified && !e.new)
+            // BeginMinor queues retained objects even when they are old.
+            // Unlike a normal root, an old queued object contributes its
+            // class and scanned fields. Its children may have been refilled
+            // since the last collection without a mutator write.
+            let queued = (e.modified && !e.new)
                 || (e.new
                     && (self.persistent_roots[slot]
                         || self.store.records.contains_key(&e.reference.identity()?)))
-            {
-                work.push(e.reference);
-            }
-            // A remembered old object's fields are roots for the young.
-            if self.remembered[slot] && !self.young(&e) && e.reference.bits() & (1 << 37) != 0 {
-                work.extend(&self.memory[e.base as usize..(e.base + e.size) as usize]);
+                || [self.state.prepared, self.state.stream]
+                    .iter()
+                    .any(|p| p.status == Status::Ok && p.reference == e.reference);
+            if self.young(&e) {
+                if queued {
+                    work.push(e.reference);
+                }
+            } else if queued || self.remembered[slot] {
+                work.push(e.class);
+                if e.reference.bits() & (1 << 37) != 0 {
+                    work.extend(&self.memory[e.base as usize..(e.base + e.size) as usize]);
+                }
             }
         }
         let mut retained = BTreeSet::new();

@@ -323,3 +323,45 @@ fn combined_prepared_write_stages_registers_and_forwards_only_matching_selection
         }
     }
 }
+
+#[test]
+fn minor_collection_traces_refills_from_an_old_stream_object() {
+    for stream in [false, true] {
+        let mut model = setup();
+        let parent = model.state.selected.unwrap();
+        model.state.selected = None.into();
+        model.young_boundary = parent.base + parent.size;
+        // The stream owner predates this collection interval. Its class
+        // and child have just been refilled without a write to the parent.
+        let child = Word::reference(3, true).unwrap();
+        model.memory[5] = child;
+        for (reference, base) in [(parent.class, 6), (child, 8)] {
+            let entry = Entry {
+                reference,
+                base,
+                ..parent
+            };
+            model.memory[base as usize] = entry.representation;
+            assert_eq!(
+                model
+                    .service(Service::Install(entry), false)
+                    .response
+                    .status,
+                Status::Ok
+            );
+        }
+        model.body_cursor = 10;
+        if stream {
+            model.state.stream = PreparedAccess {
+                reference: parent.reference,
+                index: 1,
+                address: parent.base,
+                status: Status::Ok,
+            };
+        }
+        model.collect_minor(&[parent.reference], false).unwrap();
+        assert!(model.entries[1].get().is_some());
+        assert_eq!(model.entries[2].get().is_some(), stream);
+        assert_eq!(model.entries[3].get().is_some(), stream);
+    }
+}

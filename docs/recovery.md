@@ -166,9 +166,11 @@ last collection; nothing per object records it. OBJEKT's write barrier sets a sl
 when a mutator write stores a reference (tag `10`) into an old object. Only a NEW old object needs
 this: a modified persistent one is already a retention root.
 
-BeginMinor walks the table as Begin does and also queues every remembered old slot. Mark treats an
-old object as live and neither marks nor queues it, so tracing visits only young objects and the
-fields of remembered old ones. The microcode skips the copy phase. Commit keeps every entry in place
+BeginMinor queues the same persistence and prepared-access roots as Begin, plus every remembered
+old slot. Each queued object contributes its class and, for scanned objects, its fields. An old
+stream owner can point to a young copy refilled since the last collection even without a write.
+Mark treats other old objects as live without queuing them. The microcode skips the copy phase.
+Commit keeps every entry in place
 except the unmarked young ones, leaves the cursor and semispace unchanged, and moves the boundary up
 to the cursor, so every survivor becomes old. Both kinds of commit clear the remembered bits.
 
