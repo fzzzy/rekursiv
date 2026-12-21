@@ -42,7 +42,10 @@ Vocabulary (CMCU command language, 640x480 coordinate space, 0,0 top-left):
 from __future__ import annotations
 
 import argparse
+import base64
 import json
+import struct
+import zlib
 import math
 import os
 import select
@@ -173,6 +176,66 @@ def unquote(s: str) -> str:
     return s
 
 
+
+
+def decode_packbits(data: bytes, expected_len: int) -> bytes:
+    out = bytearray()
+    i = 0
+    n = len(data)
+    while i < n and len(out) < expected_len:
+        hdr = data[i]
+        i += 1
+        if hdr <= 127:
+            cnt = hdr + 1
+            out.extend(data[i : i + cnt])
+            i += cnt
+        else:
+            cnt = 257 - hdr
+            if i < n:
+                out.extend(bytes([data[i]]) * cnt)
+                i += 1
+    if len(out) < expected_len:
+        out.extend(bytes(expected_len - len(out)))
+    return bytes(out[:expected_len])
+
+
+def encode_1bit_png(raw: bytes, width: int, height: int, cursor_xy: tuple[int, int] | None = None) -> bytes:
+    """Encode 1-bit MSB-first Smalltalk framebuffer (0=white, 1=black) to a PNG."""
+    stride_words = (width + 31) // 32
+    stride_bytes = stride_words * 4
+    row_bytes = (width + 7) // 8
+
+    rows = bytearray()
+    cx, cy = cursor_xy if cursor_xy is not None else (-100, -100)
+    for y in range(height):
+        rows.append(0)  # PNG filter type 0
+        row_off = y * stride_bytes
+        row = bytearray(row_bytes)
+        for xb in range(row_bytes):
+            # Smalltalk: 0=white, 1=black -> PNG grayscale 1-bit: 1=white, 0=black
+            row[xb] = (~raw[row_off + xb]) & 0xFF
+        # Overlay subtle inverted crosshair at cursor hotspot
+        if 0 <= cy < height and 0 <= cx < width:
+            if y == cy:
+                for dx in range(-4, 5):
+                    px = cx + dx
+                    if 0 <= px < width:
+                        row[px >> 3] ^= 0x80 >> (px & 7)
+            elif abs(y - cy) <= 4:
+                px = cx
+                if 0 <= px < width:
+                    row[px >> 3] ^= 0x80 >> (px & 7)
+        rows.extend(row)
+
+    def chunk(tag: bytes, payload: bytes) -> bytes:
+        crc = zlib.crc32(tag + payload) & 0xFFFFFFFF
+        return struct.pack(">I", len(payload)) + tag + payload + struct.pack(">I", crc)
+
+    ihdr = struct.pack(">IIBBBBB", width, height, 1, 0, 0, 0, 0)
+    idat = zlib.compress(bytes(rows), level=6)
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IDAT", idat) + chunk(b"IEND", b"")
+
+
 def parse_line(line: str) -> tuple[str, dict[str, Any]]:
     parts = line.split(None, 1)
     verb = parts[0].lower()
@@ -271,6 +334,11 @@ def parse_line(line: str) -> tuple[str, dict[str, Any]]:
         if toks:
             raise ValueError("status: takes no arguments")
         return ("status", {})
+
+    if verb == "snap":
+        if len(toks) > 1:
+            raise ValueError("snap: expected optional PATH")
+        return ("snap", {"path": unquote(rest) if rest else None})
 
     raise ValueError(f"unknown command {verb!r}")
 
@@ -378,6 +446,65 @@ class SerialLink:
     def key_event(self, code: int, down: bool) -> None:
         self.send(f"K {code} {1 if down else 0}")
 
+
+    def _read_exact(self, n: int, timeout: float = 15.0) -> bytes:
+        buf = bytearray()
+        deadline = time.monotonic() + timeout
+        while len(buf) < n and time.monotonic() < deadline:
+            r, _, _ = select.select([self.fd], [], [], min(0.5, max(0.01, deadline - time.monotonic())))
+            if r:
+                chunk = os.read(self.fd, min(4096, n - len(buf)))
+                if chunk:
+                    buf.extend(chunk)
+        if len(buf) < n:
+            raise RuntimeError(f"UART timeout reading snap payload ({len(buf)}/{n} bytes)")
+        return bytes(buf)
+
+    def _read_line(self, buf_init: bytes = b"", timeout: float = 5.0) -> tuple[str, bytes]:
+        buf = bytearray(buf_init)
+        deadline = time.monotonic() + timeout
+        while b"\n" not in buf and time.monotonic() < deadline:
+            r, _, _ = select.select([self.fd], [], [], min(0.2, max(0.01, deadline - time.monotonic())))
+            if r:
+                chunk = os.read(self.fd, 512)
+                if chunk:
+                    buf.extend(chunk)
+        if b"\n" not in buf:
+            raise RuntimeError("UART timeout waiting for line")
+        idx = buf.index(b"\n")
+        line = bytes(buf[:idx]).decode("ascii", errors="replace").strip()
+        return line, bytes(buf[idx + 1 :])
+
+    def snap_png(self) -> bytes:
+        termios.tcflush(self.fd, termios.TCIFLUSH)
+        os.write(self.fd, b"F\n")
+        hdr, extra = self._read_line(timeout=5.0)
+        if hdr.startswith("ERR"):
+            raise RuntimeError(hdr)
+        parts = hdr.split()
+        if len(parts) != 6 or parts[0] != "SNAP":
+            raise RuntimeError(f"unexpected snap header: {hdr!r}")
+        w = int(parts[1], 16)
+        h = int(parts[2], 16)
+        cx = int(parts[3], 16)
+        cy = int(parts[4], 16)
+        rle_len = int(parts[5], 16)
+
+        if len(extra) >= rle_len:
+            rle = extra[:rle_len]
+            tail = extra[rle_len:]
+        else:
+            rle = extra + self._read_exact(rle_len - len(extra), timeout=20.0)
+            tail = b""
+
+        ok_line, _ = self._read_line(buf_init=tail, timeout=5.0)
+        if ok_line != "OK":
+            raise RuntimeError(f"expected OK after snap, got {ok_line!r}")
+
+        stride_bytes = ((w + 31) // 32) * 4
+        raw = decode_packbits(rle, h * stride_bytes)
+        return encode_1bit_png(raw, w, h, cursor_xy=(cx, cy))
+
     def delay(self, ms: int) -> None:
         if ms <= 0:
             return
@@ -389,17 +516,18 @@ class SerialLink:
             rem -= chunk
 
 
-def execute_local(script: str, device: str) -> tuple[bool, list[str]]:
+def execute_local(script: str, device: str) -> tuple[bool, list[str], list[bytes]]:
     parsed, errors = parse_script(script)
     if errors:
-        return True, ["nothing was executed:"] + errors
+        return True, ["nothing was executed:"] + errors, []
     if not parsed:
-        return True, ["no commands: the script was empty or all comments"]
+        return True, ["no commands: the script was empty or all comments"], []
     if len(parsed) > MAX_COMMANDS:
-        return True, [f"{len(parsed)} commands exceeds the {MAX_COMMANDS} per call; split the take"]
+        return True, [f"{len(parsed)} commands exceeds the {MAX_COMMANDS} per call; split the take"], []
 
     link = SerialLink(device)
     replies: list[str] = []
+    images: list[bytes] = []
     failed = False
     try:
         for lineno, op, args in parsed:
@@ -507,6 +635,15 @@ def execute_local(script: str, device: str) -> tuple[bool, list[str]]:
                 elif op == "status":
                     st = link.send("S")
                     replies.append(f"line {lineno}: ok {st}")
+                elif op == "snap":
+                    png = link.snap_png()
+                    if args["path"]:
+                        with open(args["path"], "wb") as f:
+                            f.write(png)
+                        replies.append(f"line {lineno}: ok ({len(png)} bytes -> {args['path']})")
+                    else:
+                        images.append(png)
+                        replies.append(f"line {lineno}: ok ({len(png)} bytes)")
                 else:
                     raise ValueError(f"unhandled op {op}")
             except Exception as e:
@@ -514,36 +651,62 @@ def execute_local(script: str, device: str) -> tuple[bool, list[str]]:
                 replies.append(f"line {lineno}: error {e}")
     finally:
         link.close()
-    return failed, replies
+    return failed, replies, images
 
 
-def execute_script(script: str, device: str, ssh_host: str | None) -> tuple[bool, list[str]]:
+def execute_script(script: str, device: str, ssh_host: str | None) -> tuple[bool, list[str], list[bytes]]:
     if not ssh_host:
         return execute_local(script, device)
-    # Validate locally first so typos fail fast without an SSH round-trip
     parsed, errors = parse_script(script)
     if errors:
-        return True, ["nothing was executed:"] + errors
+        return True, ["nothing was executed:"] + errors, []
     if not parsed:
-        return True, ["no commands: the script was empty or all comments"]
+        return True, ["no commands: the script was empty or all comments"], []
     if len(parsed) > MAX_COMMANDS:
-        return True, [f"{len(parsed)} commands exceeds the {MAX_COMMANDS} per call; split the take"]
+        return True, [f"{len(parsed)} commands exceeds the {MAX_COMMANDS} per call; split the take"], []
 
-    remote_cmd = f"python3 ~/src/rekursiv/board/artyz7/rekursiv_ctl.py --device {shlex.quote(device)}"
+    local_snap_paths: list[str | None] = []
+    rewritten_lines: list[str] = []
+    for raw in script.splitlines():
+        st = raw.strip()
+        if st and not st.startswith("#") and st.split(None, 1)[0].lower() == "snap":
+            parts = st.split(None, 1)
+            local_snap_paths.append(unquote(parts[1].strip()) if len(parts) > 1 else None)
+            rewritten_lines.append("snap")
+        else:
+            rewritten_lines.append(raw)
+    remote_script = "\n".join(rewritten_lines) + "\n"
+
+    remote_cmd = f"python3 ~/src/rekursiv/board/artyz7/rekursiv_ctl.py --json --device {shlex.quote(device)}"
     proc = subprocess.run(
         ["ssh", "-o", "BatchMode=yes", ssh_host, remote_cmd],
-        input=script.encode("utf-8"),
+        input=remote_script.encode("utf-8"),
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         timeout=120,
     )
-    out = proc.stdout.decode("utf-8", errors="replace").splitlines()
-    if proc.returncode != 0:
+    try:
+        payload = json.loads(proc.stdout.decode("utf-8"))
+    except Exception:
+        out = proc.stdout.decode("utf-8", errors="replace").splitlines()
         err = proc.stderr.decode("utf-8", errors="replace").strip()
         if err:
             out.append(f"error: {err}")
-        return True, out or ["error: remote execution failed"]
-    return False, out
+        return True, out or ["error: remote execution failed"], []
+
+    failed = bool(payload.get("failed", proc.returncode != 0))
+    lines = list(payload.get("lines", []))
+    raw_imgs = [base64.b64decode(b64) for b64 in payload.get("images", [])]
+    returned_imgs: list[bytes] = []
+    for idx, png in enumerate(raw_imgs):
+        dest = local_snap_paths[idx] if idx < len(local_snap_paths) else None
+        if dest:
+            with open(dest, "wb") as f:
+                f.write(png)
+            lines.append(f"saved screenshot ({len(png)} bytes) -> {dest}")
+        else:
+            returned_imgs.append(png)
+    return failed, lines, returned_imgs
 
 
 TOOL_SPEC = {
@@ -573,6 +736,7 @@ TOOL_SPEC = {
         "  scancode N [MS]         raw Smalltalk keycode 0..255 (decimal or 0x hex)\n\n"
         "Timing & Status:\n"
         "  sleep DURATION          e.g. `sleep 500ms` or `sleep 1.5`\n"
+        "  snap [PATH]             capture 640x480 PNG screenshot over UART (inline image or write to PATH)\n"
         "  status                  live PL status, served page count, and cursor position"
     ),
     "inputSchema": {
@@ -640,8 +804,15 @@ def serve_mcp(host: str, port: int, device: str, ssh_host: str | None) -> None:
                     call_res = {"content": [{"type": "text", "text": "missing required string argument `commands`"}], "isError": True}
                 else:
                     with lock:
-                        failed, lines = execute_script(script, device, ssh_host)
-                    call_res = {"content": [{"type": "text", "text": "\n".join(lines)}], "isError": failed}
+                        failed, lines, imgs = execute_script(script, device, ssh_host)
+                    content: list[dict[str, Any]] = [{"type": "text", "text": "\n".join(lines)}]
+                    for png in imgs:
+                        content.append({
+                            "type": "image",
+                            "data": base64.b64encode(png).decode("ascii"),
+                            "mimeType": "image/png",
+                        })
+                    call_res = {"content": content, "isError": failed}
                 call_res["resultType"] = "complete"
                 call_res["_meta"] = meta
                 self._send_sse({"jsonrpc": "2.0", "id": req_id, "result": call_res})
@@ -661,6 +832,7 @@ def main() -> int:
     ap.add_argument("--ssh", default=None, help="SSH host where Arty Z7-20 is attached (e.g. pop-os.local)")
     ap.add_argument("--commands", "-c", default=None, help="CMCU command script string (reads stdin if omitted)")
     ap.add_argument("--mcp", action="store_true", help="Run stateless HTTP/SSE MCP server")
+    ap.add_argument("--json", action="store_true", help="Emit JSON result (including base64 PNGs for snap)")
     ap.add_argument("--host", default="127.0.0.1", help="MCP bind host (default: 127.0.0.1)")
     ap.add_argument("--port", type=int, default=8765, help="MCP port (default: 8765)")
     args = ap.parse_args()
@@ -670,8 +842,15 @@ def main() -> int:
         return 0
 
     script = args.commands if args.commands is not None else sys.stdin.read()
-    failed, lines = execute_script(script, args.device, args.ssh)
-    print("\n".join(lines))
+    failed, lines, imgs = execute_script(script, args.device, args.ssh)
+    if args.json:
+        print(json.dumps({
+            "failed": failed,
+            "lines": lines,
+            "images": [base64.b64encode(p).decode("ascii") for p in imgs],
+        }))
+    else:
+        print("\n".join(lines))
     return 1 if failed else 0
 
 
