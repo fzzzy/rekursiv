@@ -79,8 +79,19 @@ keyboard, mouse ports, video output, SDRAM and SD card.
 ## Run it on your computer
 
 [The Rust emulator](docs/emulator.md) runs the same microcode as the FPGA.
-Supply your own Xerox Smalltalk-80 Version 2 `VirtualImage` and follow the
-[image guide](docs/smalltalk-image.md) to check that you have the right one.
+Both the emulator and the [MEGA65 build](docs/mega65.md) use the 1983 Xerox
+Smalltalk-80 Version 2 image. The repository doesn't include it. From the
+repository root, download the distribution from the Internet Archive and
+extract just the `VirtualImage` file.
+
+```sh
+mkdir -p artifacts/st80
+curl -fsSL https://archive.org/download/smalltalk-80/image.tar.gz |
+  tar -xz -C artifacts/st80 VirtualImage
+```
+
+If you already have a copy, check its [size and checksum](docs/smalltalk-image.md#selected-distribution)
+and put it at `artifacts/st80/VirtualImage`. Then start the emulator.
 
 ```sh
 cargo run --release --locked -p rekursiv-emulator -- \
