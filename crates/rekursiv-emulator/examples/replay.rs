@@ -93,7 +93,20 @@ fn main() -> Result<()> {
         m.memory_trace = Some(Vec::new());
     }
     m.objekt_metrics_enabled = true;
-    m.enable_cycle_estimate(timing::Config::DRAM)?;
+    use timing::MemoryProfile::*;
+    let memory = match env::var("REKURSIV_MEMORY_PROFILE")
+        .as_deref()
+        .unwrap_or("0")
+    {
+        "0" => Baseline,
+        "1" => Early,
+        "2" => Forward,
+        "3" => Words,
+        "4" => Pages,
+        "5" => Join,
+        _ => eyre::bail!("expected memory profile 0 through 5"),
+    };
+    m.enable_memory_estimate(timing::Config::DRAM, memory)?;
     let rev = std::process::Command::new("git")
         .args(["describe", "--always", "--dirty"])
         .output()?;
@@ -222,6 +235,10 @@ fn main() -> Result<()> {
     }
     let input = m.devices.input.as_ref().unwrap();
     println!("host={:.3}s retired={} collector={} dispatches={n} bitblts={} keys={} motion={} responses={} device_requests={}",started.elapsed().as_secs_f64(),m.stats.retired,m.stats.collector_retired,hits[success],hits[pc("input_key_append")],hits[pc("input_motion_x")],responses,m.stats.device_requests);
+    println!(
+        "memory={memory:?} hits={}",
+        m.cycle_estimate().unwrap().work().memory_hits
+    );
     println!("{}", m.stats.objekt.report(&m.objekt));
     println!("{}", m.cycle_estimate().unwrap().report(&m.stats, 25.2)?);
     ensure!(input.is_empty() && input.overruns == 0);

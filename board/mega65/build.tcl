@@ -19,7 +19,7 @@ set fast 0
 if {[info exists ::env(FAST_CORE)]} { set fast $::env(FAST_CORE) }
 if {$fast ni {0 1}} { error "FAST_CORE must be 0 or 1" }
 set parameters [list FAST_CORE=$fast]
-foreach {name allowed} {NAM_WORDS {256 512 1024 2048 4096} STACK_WORDS {32 64 128 256 512 1024}} {
+foreach {name allowed} {MEMORY_PROFILE {0 1 2 3 4 5} NAM_WORDS {256 512 1024 2048 4096} STACK_WORDS {32 64 128 256 512 1024}} {
     if {[info exists ::env(REKURSIV_$name)]} {
         set size $::env(REKURSIV_$name)
         if {$size ni $allowed} { error "unsupported $name" }

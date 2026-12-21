@@ -20,6 +20,9 @@
 `ifndef REKURSIV_SIM_STACK_WORDS
 `define REKURSIV_SIM_STACK_WORDS 32
 `endif
+`ifndef REKURSIV_SIM_MEMORY_PROFILE
+`define REKURSIV_SIM_MEMORY_PROFILE 0
+`endif
 module objekt_tb(
     input wire clk_i, input wire rst_i, input wire run_i,
     input wire cmd_valid_i, output wire cmd_ready_o,
@@ -213,7 +216,10 @@ logik #(.CODE_WORDS(8192), .NAM_WORDS(`REKURSIV_SIM_NAM_WORDS),
     .dbg_code_valid_o(cpu_dbg_code_valid_o),.dbg_code_data_o(cpu_dbg_code_data_o),.dbg_code_type_o(cpu_dbg_code_type_o)
 );
 assign dbg_memory_words_o = 25'(`REKURSIV_SIM_MEMORY_WORDS);
-objekt #(.PAGER_BITS(4), .MEMORY_WORDS(`REKURSIV_SIM_MEMORY_WORDS)) core(
+objekt #(.EARLY_MEMORY(`REKURSIV_SIM_MEMORY_PROFILE == 1),
+         .PAGE_CACHE(`REKURSIV_SIM_MEMORY_PROFILE == 4),
+         .JOIN_FETCH(`REKURSIV_SIM_MEMORY_PROFILE == 5),
+         .PAGER_BITS(4), .MEMORY_WORDS(`REKURSIV_SIM_MEMORY_WORDS)) core(
     .low_space_o(low_space),
     .gc_enable_i(cpu_gc_enable_i),.gc_active_i(cpu_gc_active_o),.gc_explicit_i(gc_explicit),
     .gc_valid_i(gc_valid),.gc_ready_o(gc_ready),.gc_operation_i(gc_operation),.gc_data_i(gc_data),.gc_root_i(gc_root),

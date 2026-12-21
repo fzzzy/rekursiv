@@ -17,6 +17,7 @@
 // test_done_o rises when the check ends; test_failed_o and test_address_o
 // report the first mismatch. OBJEKT's channel is served only after a pass.
 module object_memory #(
+    parameter bit FAST_HITS = 0, WORD_CACHE = 0,
     parameter bit OPEN_ROW = 0,
     parameter integer MEMORY_WORDS = 8388608,
     parameter integer CLK_HZ = 25_200_000,
@@ -110,10 +111,30 @@ module object_memory #(
     wire  mem_accept = mem_valid_i && mem_ready_o;
     wire  hit = cache_q[ENTRY_BITS-1] && cache_q[ENTRY_BITS-2:40] == request_addr[22:CACHE_BITS];
 
+    // Optionally serve a hit directly from the registered BRAM output.
+    // The alternative 32-word distributed front cache is physical and
+    // write-through. Every accepted in-range write passes this port,
+    // including page fills, collector copies and replacement.
+    logic [39:0] held_data;
+    logic [57:0] recent [32];
+    logic [31:0] recent_valid;
+    wire [57:0] candidate = recent[mem_addr_i[4:0]];
+    wire recent_hit = WORD_CACHE && recent_valid[mem_addr_i[4:0]] &&
+                      candidate[57:40] == mem_addr_i[22:5];
+    wire [22:0] recent_addr = state == FILL ? request_addr : mem_addr_i[22:0];
+    always_ff @(posedge clk_i) begin
+        if (cache_we && state != CLEAR)
+            recent[recent_addr[4:0]] <= {recent_addr[22:5], cache_d[39:0]};
+        if (rst_i) recent_valid <= 0;
+        else if (cache_we && state != CLEAR) recent_valid[recent_addr[4:0]] <= 1;
+    end
+    wire fast_hit = FAST_HITS && state == LOOKUP && hit;
+    assign mem_rsp_data_o = fast_hit ? cache_q[39:0] : held_data;
+
     // A write needs room in the queue.
     assign mem_ready_o = test_done_o && !test_failed_o && state == IDLE &&
                          !(mem_write_i && in_range && queue_full);
-    assign mem_rsp_valid_o = state == DONE;
+    assign mem_rsp_valid_o = state == DONE || fast_hit;
 
     // The chip serves the power-on check, then queued writes, then a missed
     // read once the queue is empty.
@@ -204,14 +225,15 @@ module object_memory #(
                     IDLE: if (mem_accept) begin
                         request_addr <= mem_addr_i[22:0];
                         mem_rsp_error_o <= !in_range;
-                        state <= (mem_write_i || !in_range) ? DONE : LOOKUP;
+                        state <= (mem_write_i || !in_range || recent_hit) ? DONE : LOOKUP;
+                        if (recent_hit) held_data <= candidate[39:0];
                     end
                     LOOKUP: begin
-                        mem_rsp_data_o <= cache_q[39:0];
-                        state <= hit ? DONE : MISS;
+                        held_data <= cache_q[39:0];
+                        state <= hit ? (FAST_HITS && mem_rsp_ready_i ? IDLE : DONE) : MISS;
                     end
                     MISS: if (chip_busy && chip_reading && rsp_valid) begin
-                        mem_rsp_data_o <= rdata[39:0];
+                        held_data <= rdata[39:0];
                         state <= FILL;
                     end
                     // The fill writes the cache from rdata, which the chip

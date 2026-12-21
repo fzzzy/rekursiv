@@ -8,7 +8,7 @@
 // run without a fault; red on a processor fault.
 //
 // Port names follow the MiSTer2MEGA65 R6 pin constraint file.
-module mega65_top #(parameter bit FAST_CORE = 0, parameter integer NAM_WORDS = 256, STACK_WORDS = 32) (
+module mega65_top #(parameter integer MEMORY_PROFILE = 0, parameter bit FAST_CORE = 0, parameter integer NAM_WORDS = 256, STACK_WORDS = 32) (
     input  logic       clk_i,            // 100 MHz
 
     // HDMI connector
@@ -205,7 +205,7 @@ module mega65_top #(parameter bit FAST_CORE = 0, parameter integer NAM_WORDS = 2
     ODDR #(.DDR_CLK_EDGE("SAME_EDGE")) sdram_clk_fwd (
         .C(clk_cpu), .CE(1'b1), .D1(1'b0), .D2(1'b1), .R(1'b0), .S(1'b0), .Q(sdram_clk_o)
     );
-    rekursiv_system #(.NAM_WORDS(NAM_WORDS), .STACK_WORDS(STACK_WORDS),
+    rekursiv_system #(.MEMORY_PROFILE(MEMORY_PROFILE), .NAM_WORDS(NAM_WORDS), .STACK_WORDS(STACK_WORDS),
                       .CLK_HZ(FAST_CORE ? 50_400_000 : 25_200_000), .FIRMWARE("loader.mem")) machine (
         .clk_i(clk_cpu), .rst_i(rst_cpu),
         .sd_clk_o(sd2_clk_o), .sd_cs_n_o(sd2_reset_o), .sd_mosi_o(sd2_mosi_o),

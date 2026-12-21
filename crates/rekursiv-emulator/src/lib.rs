@@ -221,6 +221,14 @@ impl Machine {
     /// Enable passive hardware cycle estimates before the first execution step.
     /// Bootstrap is excluded. Timing never changes architectural device clocks.
     pub fn enable_cycle_estimate(&mut self, config: timing::Config) -> Result<()> {
+        self.enable_memory_estimate(config, timing::MemoryProfile::Baseline)
+    }
+    /// Estimate the selected board memory experiment on the same workload.
+    pub fn enable_memory_estimate(
+        &mut self,
+        config: timing::Config,
+        profile: timing::MemoryProfile,
+    ) -> Result<()> {
         config.validate()?;
         ensure!(
             self.stats.retired == 0
@@ -231,7 +239,9 @@ impl Machine {
                 && self.cycle_estimate.is_none(),
             "enable cycle estimates once, before execution"
         );
-        self.cycle_estimate = Some(timing::Estimate::new(config));
+        let mut estimate = timing::Estimate::new(config);
+        estimate.profile(profile);
+        self.cycle_estimate = Some(estimate);
         Ok(())
     }
     /// Read timing counters without draining outstanding asynchronous work.
@@ -302,7 +312,7 @@ impl Machine {
         }
         let instruction = self.image.code.get(self.cpu.pc as usize).copied().flatten();
         if instruction.is_none_or(|i| i.object_barrier()) {
-            self.join_object(instruction.is_some_and(|i| i.object.is_some()))?;
+            self.join_object(instruction.and_then(|i| i.object))?;
         }
         let instruction = instruction.ok_or_else(|| {
             self.estimate_local(1);
@@ -340,7 +350,7 @@ impl Machine {
         let command = match prepared {
             Ok(p) => p,
             Err(code) => {
-                self.join_object(false)?;
+                self.join_object(None)?;
                 self.estimate_local(1);
                 return Err(self.fail(code, None).into());
             }
@@ -369,6 +379,11 @@ impl Machine {
                         self.objekt.entries.iter().flatten().count(),
                     )
                 });
+            if instruction.recovery == Recovery::Commit {
+                if let Some(timing) = &mut self.cycle_estimate {
+                    timing.tags.fill(u64::MAX);
+                }
+            }
             let result = self
                 .recovery
                 .as_mut()
@@ -440,12 +455,7 @@ impl Machine {
                     if miss {
                         timing.speculative_miss();
                     }
-                    timing.object(
-                        path,
-                        command.pager != rekursiv_asm::Pager::None,
-                        &outcome,
-                        instruction.launches() && !miss,
-                    );
+                    timing.object(path, command, &outcome, instruction.launches() && !miss);
                 }
                 outcome.response
             } else {
@@ -469,7 +479,7 @@ impl Machine {
                 if let Some(path) = path {
                     let timing = self.cycle_estimate.as_mut().unwrap();
                     timing.speculative_miss();
-                    timing.object(path, true, &outcome, false);
+                    timing.object(path, fetch, &outcome, false);
                 }
                 if outcome.response.status == Status::OutOfSpace
                     && self.image.collector_entry.is_some()
@@ -489,7 +499,7 @@ impl Machine {
                 let outcome = self.observed_command(command);
                 if let Some(path) = path {
                     let timing = self.cycle_estimate.as_mut().unwrap();
-                    timing.object(path, false, &outcome, false);
+                    timing.object(path, command, &outcome, false);
                 }
                 outcome.response
             } else {
@@ -563,6 +573,9 @@ impl Machine {
         Ok(Step::Retired)
     }
     fn observed_command(&mut self, command: Command) -> rekursiv_model::Outcome {
+        if let Some(timing) = &mut self.cycle_estimate {
+            timing.invalidate_write(&self.objekt, command);
+        }
         let outcome = self.objekt.execute(command, false);
         if let Some(trace) = &mut self.memory_trace {
             trace.extend(outcome.memory.iter().map(|e| (e.address, e.write)));
@@ -570,7 +583,7 @@ impl Machine {
         outcome
     }
 
-    fn join_object(&mut self, issues: bool) -> Result<()> {
+    fn join_object(&mut self, issues: Option<Command>) -> Result<()> {
         if let Some(timing) = &mut self.cycle_estimate {
             timing.join(issues);
         }

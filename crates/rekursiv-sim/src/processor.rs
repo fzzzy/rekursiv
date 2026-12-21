@@ -350,6 +350,7 @@ impl Harness<'_> {
                     _ => model.prepare(image, self.rtl.cpu_irq_i != 0),
                 });
             }
+            self.drive_memory();
             // Periodic command backpressure and independently delayed response consumption.
             self.rtl.cpu_command_enable_i = (cycle % 7 >= 3) as u8;
             self.rtl.cpu_response_enable_i = (wait >= self.timing.response_stall) as u8;
@@ -486,7 +487,9 @@ impl Harness<'_> {
                         self.store_requests[start.1..] == expected.store,
                         "processor store transactions differ"
                     );
-                    self.verify_reply(expected, rsp, start.0, start.2)?;
+                    // The next request can already be in flight on the
+                    // retiring edge. Check it with the next reply.
+                    self.verify_reply(expected, rsp, start.0..transaction_start.0, start.2)?;
                     self.commands.push((ports, rsp));
                     transaction_start.2 += 1;
                 } else {

@@ -116,6 +116,8 @@ impl Cycles {
 /// Work counts and overlap observations. These are not additive elapsed cycles.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Work {
+    /// Opportunities to save a clock under the selected memory experiment.
+    pub memory_hits: u64,
     /// Resident RAM requests, including collector reads and writes.
     pub ram_requests: u64,
     /// Cycles occupied by RAM transactions, including acceptance and response.
@@ -145,6 +147,25 @@ struct Pending {
     /// The reply is a resident memory completion forwarded from WAIT_MEMORY.
     /// OBJEKT accepts its next command one cycle after such a reply.
     forwarded: bool,
+    read: bool,
+}
+
+/// Optional single-cycle savings relative to the fixed latency model.
+/// Cache tags start cold and are flushed on collector entry.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MemoryProfile {
+    /// Separate request and registered reply.
+    Baseline,
+    /// Issue a checked resident request on command acceptance.
+    Early,
+    /// Forward a BRAM hit directly.
+    Forward,
+    /// Add a 32-word physical cache.
+    Words,
+    /// Remember 32 recent Fetch entries.
+    Pages,
+    /// Accept Fetch as a resident read completes.
+    Join,
 }
 
 /// Running estimate for one execution, excluding bootstrap and host compilation.
@@ -155,6 +176,8 @@ pub struct Estimate {
     cycles: Cycles,
     work: Work,
     pending: Option<Pending>,
+    pub(crate) profile: MemoryProfile,
+    pub(crate) tags: Vec<u64>,
 }
 impl Estimate {
     pub(crate) fn new(config: Config) -> Self {
@@ -163,7 +186,20 @@ impl Estimate {
             cycles: Cycles::default(),
             work: Work::default(),
             pending: None,
+            profile: MemoryProfile::Baseline,
+            tags: vec![],
         }
+    }
+    pub(crate) fn profile(&mut self, profile: MemoryProfile) {
+        self.profile = profile;
+        self.tags = vec![
+            u64::MAX;
+            match profile {
+                MemoryProfile::Forward => 16384,
+                MemoryProfile::Words | MemoryProfile::Pages => 32,
+                _ => 0,
+            }
+        ];
     }
     /// The latency assumptions used for this entire sample.
     pub fn config(&self) -> Config {
@@ -246,13 +282,19 @@ impl Estimate {
         self.cycles.object_wait += 3;
     }
     /// Join the launched command at a barrier, which `issues` a command of its own.
-    pub(crate) fn join(&mut self, issues: bool) {
+    pub(crate) fn join(&mut self, command: Option<rekursiv_asm::Command>) {
         if let Some(p) = self.pending.take() {
             // The reply is visible service cycles after the launch's EXECUTE
             // edge; the barrier executes in the cycle it arrives, or at once
             // if it arrived during local work.
             let elapsed = self.cycles.total() - p.start;
-            let ready = p.service - 1 + u64::from(issues && p.forwarded);
+            let joined = self.profile == MemoryProfile::Join
+                && p.read
+                && command.is_some_and(|c| c.pager == rekursiv_asm::Pager::Fetch);
+            if joined && elapsed < p.service {
+                self.work.memory_hits += 1;
+            }
+            let ready = p.service - 1 + u64::from(command.is_some() && p.forwarded && !joined);
             let wait = ready.saturating_sub(elapsed);
             self.work.async_hidden += ready - wait;
             self.work.async_joins += 1;

@@ -32,8 +32,15 @@ pub fn runtime_with_memory(memory_words: usize) -> Result<VerilatorRuntime> {
     ensure!((2..=1 << 24).contains(&memory_words) && memory_words.is_multiple_of(2));
     let root = Utf8Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     use rekursiv_model::processor::{NAM_WORDS, STACK_WORDS};
+    let profile = std::env::var("REKURSIV_MEMORY_PROFILE")
+        .unwrap_or_else(|_| "0".into())
+        .parse::<u8>()?;
+    ensure!(
+        matches!(profile, 0 | 1 | 4 | 5),
+        "board caches require the object memory simulation"
+    );
     let directory = root.join(format!(
-        "artifacts/marlin/memory-{memory_words}-nam-{NAM_WORDS}-stack-{STACK_WORDS}"
+        "artifacts/marlin/memory-{memory_words}-nam-{NAM_WORDS}-stack-{STACK_WORDS}-profile-{profile}"
     ));
     let configuration = directory.join("memory_config.sv");
     {
@@ -42,7 +49,7 @@ pub fn runtime_with_memory(memory_words: usize) -> Result<VerilatorRuntime> {
         static CONFIG_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
         let _guard = CONFIG_LOCK.lock().unwrap();
         std::fs::create_dir_all(&directory)?;
-        let text = format!("`define REKURSIV_SIM_MEMORY_WORDS {memory_words}\n`define REKURSIV_SIM_NAM_WORDS {NAM_WORDS}\n`define REKURSIV_SIM_STACK_WORDS {STACK_WORDS}\n");
+        let text = format!("`define REKURSIV_SIM_MEMORY_PROFILE {profile}\n`define REKURSIV_SIM_MEMORY_WORDS {memory_words}\n`define REKURSIV_SIM_NAM_WORDS {NAM_WORDS}\n`define REKURSIV_SIM_STACK_WORDS {STACK_WORDS}\n");
         if std::fs::read_to_string(&configuration).ok().as_ref() != Some(&text) {
             std::fs::write(&configuration, text)?;
         }
@@ -268,6 +275,24 @@ impl<'a> Harness<'a> {
             value: Word::from_bits(self.rtl.mem_data_o).unwrap(),
         }
     }
+    // Drive combinational inputs before sampling simultaneous reply and issue.
+    fn drive_memory(&mut self) {
+        self.rtl.mem_ready_i =
+            (self.pending.is_none() && self.request_wait >= self.timing.request_delay) as u8;
+        self.rtl.mem_rsp_valid_i = 0;
+        self.rtl.mem_rsp_error_i = 0;
+        if let Some(p) = self.pending {
+            if p.left == 0 {
+                self.rtl.mem_rsp_valid_i = 1;
+                self.rtl.mem_rsp_error_i = p.error as u8;
+                self.rtl.mem_rsp_data_i = if p.effect.write {
+                    p.effect.value.bits()
+                } else {
+                    self.backing[p.effect.address as usize].bits()
+                };
+            }
+        }
+    }
     /// One full clock with independent request acceptance and completion delays.
     pub fn tick(&mut self) -> Result<Edges> {
         self.rtl.clk_i = 0;
@@ -284,21 +309,7 @@ impl<'a> Harness<'a> {
                 "response changed under backpressure"
             );
         }
-        self.rtl.mem_ready_i =
-            (self.pending.is_none() && self.request_wait >= self.timing.request_delay) as u8;
-        self.rtl.mem_rsp_valid_i = 0;
-        self.rtl.mem_rsp_error_i = 0;
-        if let Some(p) = self.pending {
-            if p.left == 0 {
-                self.rtl.mem_rsp_valid_i = 1;
-                self.rtl.mem_rsp_error_i = p.error as u8;
-                self.rtl.mem_rsp_data_i = if p.effect.write {
-                    p.effect.value.bits()
-                } else {
-                    self.backing[p.effect.address as usize].bits()
-                };
-            }
-        }
+        self.drive_memory();
         self.tick_store()?;
         self.tick_device()?;
         self.rtl.eval();
@@ -587,7 +598,11 @@ impl<'a> Harness<'a> {
         start: usize,
         responses: u64,
     ) -> Result<()> {
-        self.verify_reply(expected, response, start, responses)?;
+        self.verify_reply(expected, response, start..self.transfers.len(), responses)?;
+        ensure!(
+            self.pending.is_none(),
+            "memory operation remained after retirement"
+        );
         self.compare_state()
     }
     /// Check a reply and its memory effects, without comparing OBJEKT state.
@@ -595,7 +610,7 @@ impl<'a> Harness<'a> {
         &mut self,
         expected: Outcome,
         response: Response,
-        start: usize,
+        effects: std::ops::Range<usize>,
         responses: u64,
     ) -> Result<()> {
         ensure!(
@@ -609,14 +624,10 @@ impl<'a> Harness<'a> {
         );
         let expected_effect: Vec<_> = expected.memory.into_iter().collect();
         ensure!(
-            self.transfers[start..] == expected_effect,
+            self.transfers[effects.clone()] == expected_effect,
             "memory effects {:?} != {:?}",
-            &self.transfers[start..],
+            &self.transfers[effects.clone()],
             expected_effect
-        );
-        ensure!(
-            self.pending.is_none(),
-            "memory operation remained after retirement"
         );
         Ok(())
     }

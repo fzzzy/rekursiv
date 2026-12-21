@@ -28,6 +28,7 @@
 // executes one cycle later, in LOOKUP. Operations that inspect the whole table
 // walk it one slot per cycle, presenting each slot a cycle ahead.
 module objekt #(
+    parameter bit JOIN_FETCH = 0, EARLY_MEMORY = 0, PAGE_CACHE = 0,
     parameter integer PAGER_BITS = 4,
     parameter integer MEMORY_WORDS = 512,
     // The debug slot port reads the table combinationally. Leave it out of a
@@ -148,8 +149,19 @@ module objekt #(
         a_q<=entries[a_slot];
     end
     always_ff @(posedge clk_i) b_q<=entries[b_slot];
-    wire [170:0] page_stored=a_q[170:0];
-    wire page_stored_valid=a_q[172];
+    // Direct mapped Fetch accelerator. A write through the single
+    // authoritative port invalidates the indexed copy, even for GC,
+    // exchange, service or a write to a different key in the same slot.
+    localparam integer RECENT_BITS = PAGER_BITS < 5 ? PAGER_BITS : 5;
+    logic [WORD-1:0] recent [1 << RECENT_BITS];
+    logic [(1 << RECENT_BITS)-1:0] recent_valid;
+    wire [RECENT_BITS-1:0] probe = data_i[RECENT_BITS-1:0];
+    wire [WORD-1:0] candidate = recent[probe];
+    wire recent_hit = PAGE_CACHE && (phase==IDLE || phase==RESPONSE) &&
+        pager_i==5 && recent_valid[probe] && candidate[39:0]==data_i;
+    wire [WORD-1:0] page_word = recent_hit ? candidate : a_q;
+    wire [170:0] page_stored=page_word[170:0];
+    wire page_stored_valid=page_word[172];
     wire [170:0] aux_stored=b_q[170:0];
     wire aux_persistent=b_q[171];
     wire aux_valid=b_q[172];
@@ -209,7 +221,15 @@ module objekt #(
     // every effect of the replying command is already committed there.
     wire accept=(phase==IDLE || phase==RESPONSE) && cmd_valid_i && cmd_ready_o;
     // A command without a paged key executes on acceptance; others in LOOKUP.
-    wire execute=(accept && pager_i==0) || looking;
+    wire execute=(accept && (pager_i==0 || recent_hit)) || looking;
+    wire [RECENT_BITS-1:0] fill = held_data[RECENT_BITS-1:0];
+    wire remember_page = looking && held_pager==5 && a_q[172] && a_q[39:0]==held_data;
+    always_ff @(posedge clk_i) begin
+        if (remember_page) recent[fill]<=a_q;
+        if (rst_i) recent_valid<='0;
+        else if (a_write) recent_valid[a_slot[RECENT_BITS-1:0]]<=0;
+        else if (remember_page) recent_valid[fill]<=1;
+    end
 
     // Private retirement record for one resident memory operation. Inputs may
     // change immediately after acceptance; completion uses only these fields.
@@ -466,14 +486,23 @@ module objekt #(
         .mem_response_i(mem_rsp_valid_i),.mem_response_ready_o(gc_mem_ready),
         .mem_data_i(mem_rsp_data_i),.mem_error_i(mem_rsp_error_i)
     );
-    assign mem_write_o=gc_active_i ? gc_mem_write :(phase==EXCHANGE) ? 1'b0 :(phase==TRANSFER) ? transfer_mem_write : resident_mem_write_o;
-    assign mem_addr_o=gc_active_i ? gc_mem_address :(phase==EXCHANGE) ? exchange_mem_address :(phase==TRANSFER) ? transfer_mem_addr : resident_mem_addr_o;
-    assign mem_data_o=gc_active_i ? gc_mem_data :(phase==EXCHANGE) ? 40'b0 :(phase==TRANSFER) ? transfer_mem_data : resident_mem_data_o;
-    assign cmd_ready_o = (phase==IDLE || (phase==RESPONSE && rsp_ready_i)) && run_i &&
+    // On a non-paged resident command, offer exactly the request
+    // latched below. No store can escape before all checks succeed.
+    wire early;
+    logic [64:0] address_wide;
+    assign mem_write_o=gc_active_i ? gc_mem_write :(phase==EXCHANGE) ? 1'b0 :(phase==TRANSFER) ? transfer_mem_write : early ? c_memory==2 : resident_mem_write_o;
+    assign mem_addr_o=gc_active_i ? gc_mem_address :(phase==EXCHANGE) ? exchange_mem_address :(phase==TRANSFER) ? transfer_mem_addr : early ? address_wide[23:0] : resident_mem_addr_o;
+    assign mem_data_o=gc_active_i ? gc_mem_data :(phase==EXCHANGE) ? 40'b0 :(phase==TRANSFER) ? transfer_mem_data : early ? c_data : resident_mem_data_o;
+    // A completing resident read leaves the table port free. Fetch
+    // selects it from data_i alone and executes in LOOKUP after all
+    // pending state commits. A write may publish through port A.
+    wire join_fetch = JOIN_FETCH && resident_completion && rsp_ready_i &&
+        pending_mutator && !pending_write && !mem_rsp_error_i && pager_i==5;
+    assign cmd_ready_o = (phase==IDLE || (phase==RESPONSE && rsp_ready_i) || join_fetch) && run_i &&
         !maintenance && !gc_active_i && !rst_i;
     assign svc_ready_o = phase==IDLE && !run_i && !gc_active_i && !rst_i;
     assign rsp_valid_o = (phase==RESPONSE || resident_completion) && !rst_i;
-    assign mem_valid_o = gc_active_i ? gc_mem_valid : ((phase==REQUEST) || (phase==TRANSFER && transfer_mem_valid) || (phase==EXCHANGE && exchange_mem_valid)) && !rst_i;
+    assign mem_valid_o = gc_active_i ? gc_mem_valid : (early || (phase==REQUEST) || (phase==TRANSFER && transfer_mem_valid) || (phase==EXCHANGE && exchange_mem_valid)) && !rst_i;
     assign mem_rsp_ready_o = gc_active_i ? gc_mem_ready : ((phase==WAIT_MEMORY) || (phase==TRANSFER && transfer_mem_rsp_ready) || (phase==EXCHANGE && exchange_mem_ready)) && !rst_i;
     assign dbg_maintenance_o=maintenance;
     assign dbg_class_valid_o=class_valid[dbg_class_code_i];
@@ -544,7 +573,7 @@ module objekt #(
     logic memory_persistent;
     logic [39:0] result_data, page_key;
     logic signed [40:0] next_idx_wide, next_reg_wide;
-    logic [64:0] address_wide;
+    assign early=EARLY_MEMORY && accept && pager_i==0 && need_memory && error==OK;
     logic needs_old;
     // Ordered validation and candidate-state construction. The first failing
     // check wins; later checks must not replace its status. Evaluate old-entry
@@ -632,7 +661,7 @@ module objekt #(
             if(error==OK) error=page_error;
             if(error==OK) begin
                 next_snapshot=page_entry; next_selected=1; result_data=page_key;
-                next_live=1; next_selected_persistent=page_key[39:38]==2'b10 && a_q[171];
+                next_live=1; next_selected_persistent=page_key[39:38]==2'b10 && page_word[171];
             end
             // A stream Fetch re-aims an invalidated stream at its object.
             if(error==OK && c_pager==5 && c_stream && stream_access.status==NOT_RESIDENT &&
@@ -809,6 +838,15 @@ module objekt #(
                 if(selected && is_ref(snapshot[39:0]) && snapshot[PAGER_BITS-1:0]==gc_relocate_slot &&
                     aux_valid && aux_stored[39:0]==snapshot[39:0] && !gc_retained) selected<=0;
             end
+            if ((accept && !execute) || (join_fetch && cmd_ready_o && cmd_valid_i)) begin
+                held_pager<=pager_i; held_index<=index_i; held_read<=read_i;
+                held_register<=register_i; held_vr<=vr_i; held_memory<=memory_i;
+                held_prepare<=prepare_i; held_prepared<=prepared_i; held_load_vr<=load_vr_i;
+                held_alloc_scan<=alloc_scan_i; held_check_type<=check_type_i;
+                held_speculative<=speculative_i; held_stream<=stream_i; held_advance<=advance_i;
+                held_alloc_size<=alloc_size_i;
+                held_data<=data_i; held_expected_type<=expected_type_i;
+            end
             case(phase)
                 // Reset leaves the table's contents; drop every entry.
                 CLEAR: begin
@@ -851,7 +889,7 @@ module objekt #(
                             pending_mutator<=1;pending_write<=c_memory==2;
                             pending_slot<=memory_entry[PAGER_BITS-1:0];
                             resident_mem_addr_o<=address_wide[23:0];resident_mem_data_o<=c_data;resident_mem_write_o<=c_memory==2;
-                            phase<=REQUEST;
+                            phase<=early && mem_ready_i ? WAIT_MEMORY : REQUEST;
                         end else begin
                             idx<=next_idx_wide[39:0];idxreg<=next_reg_wide[39:0];
                             snapshot<=next_snapshot;selected<=next_selected;
@@ -865,13 +903,6 @@ module objekt #(
                             phase<=RESPONSE;
                         end
                     end else if(accept) begin
-                        held_pager<=pager_i; held_index<=index_i; held_read<=read_i;
-                        held_register<=register_i; held_vr<=vr_i; held_memory<=memory_i;
-                        held_prepare<=prepare_i; held_prepared<=prepared_i; held_load_vr<=load_vr_i;
-                        held_alloc_scan<=alloc_scan_i; held_check_type<=check_type_i;
-                        held_speculative<=speculative_i; held_stream<=stream_i; held_advance<=advance_i;
-                        held_alloc_size<=alloc_size_i;
-                        held_data<=data_i; held_expected_type<=expected_type_i;
                         phase<=LOOKUP;
                     end else if(phase==IDLE && svc_valid_i && svc_ready_o) begin
                         response_status<=OK;response_data<=NIL;phase<=RESPONSE;
@@ -996,7 +1027,7 @@ module objekt #(
                         else response_data<=mem_rsp_data_i;
                     end
                     if(!mem_rsp_error_i && !pending_mutator && !pending_write) response_data<=mem_rsp_data_i;
-                    phase<=rsp_ready_i ? IDLE : RESPONSE;
+                    phase<=join_fetch && cmd_ready_o && cmd_valid_i ? LOOKUP : (rsp_ready_i ? IDLE : RESPONSE);
                 end
                 DIRECTORY: if(directory_done) begin
                     response_status<=directory_status;

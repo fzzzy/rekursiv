@@ -1,5 +1,5 @@
 //! Costs of OBJEKT's resident, transfer, directory, and exchange state machines.
-use super::{Estimate, Pending};
+use super::{Estimate, MemoryProfile, Pending};
 use rekursiv_asm::{Command, Pager, Status, StoreOp, ID_MASK};
 use rekursiv_model::{Model, Outcome};
 
@@ -50,16 +50,42 @@ impl ObjectPath {
     }
 }
 impl Estimate {
+    pub(crate) fn invalidate_write(&mut self, model: &Model, c: Command) {
+        if self.profile == MemoryProfile::Pages && c.memory == rekursiv_asm::Memory::Write {
+            let key = if c.prepared {
+                model.state.prepared.reference
+            } else if let Some(e) = model.state.selected.get() {
+                e.reference
+            } else {
+                return;
+            };
+            self.tags[key.bits() as usize & 31] = u64::MAX;
+        }
+    }
     pub(crate) fn object(
         &mut self,
         path: ObjectPath,
-        paged: bool,
+        command: Command,
         outcome: &Outcome,
         asynchronous: bool,
     ) {
+        let paged = command.pager != Pager::None;
         let ram = outcome.memory.len() as u64;
         let backing = outcome.store.len() as u64;
-        let ram_cycles = ram * self.config.ram.cycles();
+        let mut ram_cycles = ram * self.config.ram.cycles();
+        if matches!(self.profile, MemoryProfile::Words | MemoryProfile::Forward) {
+            let mask = self.tags.len() - 1;
+            for event in &outcome.memory {
+                let tag = &mut self.tags[event.address as usize & mask];
+                if !event.write && *tag == u64::from(event.address) {
+                    self.work.memory_hits += 1;
+                    if self.config.ram.response_cycles > 1 {
+                        ram_cycles -= 1;
+                    }
+                }
+                *tag = u64::from(event.address);
+            }
+        }
         let backing_cycles = backing * self.config.backing.cycles();
         self.work.ram_requests += ram;
         self.work.ram_cycles += ram_cycles;
@@ -72,12 +98,34 @@ impl Estimate {
                                                            // Commands on the selected or prepared object read registers only.
         service += u64::from(paged);
         let status = outcome.response.status;
+        if self.profile == MemoryProfile::Pages {
+            if !matches!(path, ObjectPath::Resident) {
+                // Conservatively discard metadata across transfers and exchange.
+                self.tags.fill(u64::MAX);
+            } else if command.pager == Pager::Fetch
+                && command.data.is_reference()
+                && status == Status::Ok
+            {
+                let tag = &mut self.tags[command.data.bits() as usize & 31];
+                if *tag == command.data.bits() {
+                    self.work.memory_hits += 1;
+                    service -= 1;
+                }
+                *tag = command.data.bits();
+            }
+        }
         let approximate = !matches!(status, Status::Ok | Status::OutOfSpace);
         match &path {
             // Resident RAM completion is forwarded directly to LOGIK. A
             // stalled consumer retains the reply in RESPONSE in the RTL;
             // this estimator assumes no response-consumption backpressure.
-            ObjectPath::Resident if ram != 0 => service -= 1,
+            ObjectPath::Resident if ram != 0 => {
+                service -= 1;
+                if self.profile == MemoryProfile::Early && !paged {
+                    self.work.memory_hits += 1;
+                    service -= 1;
+                }
+            }
             ObjectPath::Resident => (),
             ObjectPath::Transfer(skips, refused) => {
                 service += skips - u64::from(*refused);
@@ -110,6 +158,8 @@ impl Estimate {
             self.pending = Some(Pending {
                 start: self.cycles.total(),
                 service,
+                read: matches!(path, ObjectPath::Resident)
+                    && command.memory == rekursiv_asm::Memory::Read,
                 forwarded: matches!(path, ObjectPath::Resident) && ram != 0,
             });
             self.work.async_service += service;

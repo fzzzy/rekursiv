@@ -186,3 +186,35 @@ with the recorded clock. Even a hit requires the original object read
 and extra validation. No capacity makes this scheme a speedup. Whole
 method residency estimates based solely on reuse omit those costs.
 The guarded_nam test exercises stale bytes and collection without an image.
+
+## Resident access experiments
+
+Use REKURSIV_MEMORY_PROFILE with the board build and replay. Choose
+one experiment at a time. 0 is the unchanged memory protocol. For
+profiles 1, 4 and 5 the same variable also selects the lockstep RTL.
+The board memory tests use FAST_HITS=1 or WORD_CACHE=1 respectively.
+
+| Profile | Change | Eligible events | Estimated cycles/bytecode |
+| --- | --- | ---: | ---: |
+| 0 | Baseline | — | 200.571 |
+| 1 | Validate and offer unpaged resident RAM request together | 11,373,304 | 191.165 |
+| 2 | Forward BRAM read hit | 6,071,393 | 195.512 |
+| 3 | 32 physical words in distributed RAM | 1,699,748 | 199.155 |
+| 4 | 32 recent pager entries for Fetch | 2,438,229 | 199.014 |
+| 5 | Allow Fetch on a successful read completion | 18,165 | 200.556 |
+
+The estimator discounts one clock on eligible events, accounting for
+asynchronous overlap. Tags start cold. It omits collector accesses from
+hit counts, clears tags at collection commit and conservatively drops
+pager copies across transfers. In RTL every write to the pager port
+invalidates the indexed copy. Full reference comparison precedes use.
+Only a read can share its completion edge with Fetch. Its address comes
+from the bus and validation runs after the prior state commits. Writes
+still need the table port. Early issues hold the validated request
+through stalls and defer all architectural effects to completion.
+
+All five recorded-clock replays matched dispatches and pixels. On the
+separate saturated RAM replay, forwarding took 66,463,922 clocks. The
+32-word cache hit 1,675,726 times and took 67,593,656 clocks. A held
+reply still uses the output register. Both passed the small conflicting
+cache test with random stalls, dirty replacements and zero chip errors.

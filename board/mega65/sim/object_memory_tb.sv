@@ -2,7 +2,7 @@
 // The cached object memory against the chip model: random reads and writes
 // over addresses chosen to collide in the cache, checked against a
 // reference, with the completion sometimes held. Run by sim/object_memory.sh.
-module object_memory_tb #(parameter bit OPEN_ROW = 0, parameter integer CACHE_BITS = 6, QUEUE_BITS = 2, CLK_HZ = 25_200_000);
+module object_memory_tb #(parameter bit FAST_HITS = 0, WORD_CACHE = 0, OPEN_ROW = 0, parameter integer CACHE_BITS = 6, QUEUE_BITS = 2, CLK_HZ = 25_200_000);
     logic clk = 0, rst = 1;
     always #5 clk = ~clk;
 
@@ -16,7 +16,7 @@ module object_memory_tb #(parameter bit OPEN_ROW = 0, parameter integer CACHE_BI
     logic [15:0] dq_out, dq_in;
 
     // A 64-word cache makes collisions and evictions frequent.
-    object_memory #(.OPEN_ROW(OPEN_ROW), .CLK_HZ(CLK_HZ), .CACHE_BITS(CACHE_BITS), .QUEUE_BITS(QUEUE_BITS)) dut (
+    object_memory #(.FAST_HITS(FAST_HITS), .WORD_CACHE(WORD_CACHE), .OPEN_ROW(OPEN_ROW), .CLK_HZ(CLK_HZ), .CACHE_BITS(CACHE_BITS), .QUEUE_BITS(QUEUE_BITS)) dut (
         .clk_i(clk), .rst_i(rst),
         .mem_valid_i(valid), .mem_ready_o(ready), .mem_write_i(write), .mem_addr_i(addr),
         .mem_data_i(wdata), .mem_rsp_valid_o(rsp_valid), .mem_rsp_ready_i(rsp_ready),
@@ -31,6 +31,7 @@ module object_memory_tb #(parameter bit OPEN_ROW = 0, parameter integer CACHE_BI
         .we_n_i(we_n), .ba_i(ba), .a_i(a), .dq_i(dq_out), .dq_driven_i(dq_oe), .dq_o(dq_in));
 
     logic [39:0] reference [logic [23:0]];
+    int recent_hits = 0;
     int errors = 0, reads = 0, writes = 0, fast_reads = 0;
     longint cycle = 0;
     always @(posedge clk) cycle <= cycle + 1;
@@ -51,6 +52,7 @@ module object_memory_tb #(parameter bit OPEN_ROW = 0, parameter integer CACHE_BI
         #1; // Allow ready to reflect the new write and queue state.
         while (!ready) @(negedge clk);
         start = cycle;
+        if (!w && dut.recent_hit) recent_hits++;
         @(negedge clk);
         valid = 0;
         // Sometimes hold the completion for a few cycles.
@@ -91,7 +93,7 @@ module object_memory_tb #(parameter bit OPEN_ROW = 0, parameter integer CACHE_BI
             if (count != 0 || reads == 0) $fatal(1, "invalid memory trace");
             $fclose(fd);
             while (!dut.queue_empty || dut.chip_busy) @(posedge clk);
-            $display("trace cycles=%0d requests=%0d", cycle, reads+writes);
+            $display("trace cycles=%0d requests=%0d recent_hits=%0d", cycle, reads+writes, recent_hits);
             if (errors != 0 || chip.errors != 0) $fatal(1, "trace errors");
             $finish;
         end else begin
