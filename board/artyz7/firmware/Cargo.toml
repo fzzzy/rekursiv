@@ -11,3 +11,5 @@ disk-firmware = { path = "../../mega65/firmware" }
 opt-level = "s"
 lto = true
 panic = "abort"
+
+[workspace]
