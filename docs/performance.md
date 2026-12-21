@@ -279,8 +279,9 @@ The guarded_nam test exercises stale bytes and collection without an image.
 
 These are replay estimates with the final dispatch table and the recorded clock.
 
-Use REKURSIV_MEMORY_PROFILE with the board build and replay. Choose
-one experiment at a time. 0 is the unchanged memory protocol. For
+The board build, board simulation and replay default to profile 1.
+Set REKURSIV_MEMORY_PROFILE=0 for the original protocol and the
+historical estimates above. Profile 6 combines profiles 1 and 2. For
 profiles 1, 4 and 5 the same variable also selects the lockstep RTL.
 The board memory tests use FAST_HITS=1 or WORD_CACHE=1 respectively.
 
@@ -292,6 +293,11 @@ The board memory tests use FAST_HITS=1 or WORD_CACHE=1 respectively.
 | 3 | 32 physical words in distributed RAM | 1,699,748 | 198.658 |
 | 4 | 32 recent pager entries for Fetch | 2,438,229 | 198.518 |
 | 5 | Allow Fetch on a successful read completion | 18,165 | 200.060 |
+| 6 | Early request and BRAM forwarding | 17,444,697 | 185.609 |
+
+Profile 6 counts both events when an early read hits the cache.
+The combined estimate saves 5.060 cycles per bytecode over profile 1.
+It matched the full recorded-clock dispatch trace and all phase images.
 
 The estimator discounts one clock on eligible events, accounting for
 asynchronous overlap. Tags start cold. It omits collector accesses from
@@ -303,7 +309,7 @@ from the bus and validation runs after the prior state commits. Writes
 still need the table port. Early issues hold the validated request
 through stalls and defer all architectural effects to completion.
 
-All five recorded-clock replays matched dispatches and pixels. On the
+All six recorded-clock replays matched dispatches and pixels. On the
 separate saturated RAM replay, forwarding took 66,463,922 clocks. The
 32-word cache hit 1,675,726 times and took 67,593,656 clocks. A held
 reply still uses the output register. Both passed the small conflicting
