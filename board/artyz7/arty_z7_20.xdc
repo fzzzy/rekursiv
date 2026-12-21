@@ -29,3 +29,7 @@ set_property -dict { PACKAGE_PIN J19    IOSTANDARD TMDS_33  } [get_ports { hdmi_
 set_property -dict { PACKAGE_PIN K19    IOSTANDARD TMDS_33  } [get_ports { hdmi_tx_d_p[1] }]
 set_property -dict { PACKAGE_PIN H18    IOSTANDARD TMDS_33  } [get_ports { hdmi_tx_d_n[2] }]
 set_property -dict { PACKAGE_PIN J18    IOSTANDARD TMDS_33  } [get_ports { hdmi_tx_d_p[2] }]
+
+## Asynchronous/multi-ratio crossing from clk_cpu (21.0 MHz) to clk_pix (25.2 MHz)
+## Display BRAM read port & vblank-sampled debug/monitor hex panels are tolerant of 1-frame skew.
+set_false_path -from [get_clocks -of_objects [get_pins mmcm/CLKOUT2]] -to [get_clocks -of_objects [get_pins mmcm/CLKOUT1]]

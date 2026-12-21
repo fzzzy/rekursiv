@@ -31,9 +31,10 @@ module artyz7_top #(
     // ---------------------------------------------------------------------
     // Clocks: 125 MHz -> VCO = 1007.8125 MHz
     //   clk_x5  = 125.9766 MHz (TMDS 5x DDR serializer)
-    //   clk_pix =  25.1953 MHz (640x480 @ 59.99 Hz + LOGIK/OBJEKT CPU clock)
+    //   clk_pix =  25.1953 MHz (640x480 @ 59.99 Hz video clock)
+    //   clk_cpu =  20.9961 MHz (LOGIK/OBJEKT clock; -1 speed grade closes FP64 cleanly)
     // ---------------------------------------------------------------------
-    logic clk_fb, clk_x5_raw, clk_pix_raw, clk_x5, clk_pix, locked;
+    logic clk_fb, clk_x5_raw, clk_pix_raw, clk_cpu_raw, clk_x5, clk_pix, clk_cpu, locked;
 
     MMCME2_BASE #(
         .BANDWIDTH       ("OPTIMIZED"),
@@ -41,7 +42,8 @@ module artyz7_top #(
         .DIVCLK_DIVIDE   (2),
         .CLKFBOUT_MULT_F (16.125),
         .CLKOUT0_DIVIDE_F(8.0),
-        .CLKOUT1_DIVIDE  (40)
+        .CLKOUT1_DIVIDE  (40),
+        .CLKOUT2_DIVIDE  (48)
     ) mmcm (
         .CLKIN1  (clk_i),
         .CLKFBIN (clk_fb),
@@ -51,7 +53,7 @@ module artyz7_top #(
         .CLKOUT0B(),
         .CLKOUT1 (clk_pix_raw),
         .CLKOUT1B(),
-        .CLKOUT2 (), .CLKOUT2B(),
+        .CLKOUT2 (clk_cpu_raw), .CLKOUT2B(),
         .CLKOUT3 (), .CLKOUT3B(),
         .CLKOUT4 (), .CLKOUT5 (), .CLKOUT6 (),
         .LOCKED  (locked),
@@ -61,13 +63,14 @@ module artyz7_top #(
 
     BUFG bufg_x5  (.I(clk_x5_raw),  .O(clk_x5));
     BUFG bufg_pix (.I(clk_pix_raw), .O(clk_pix));
+    BUFG bufg_cpu (.I(clk_cpu_raw), .O(clk_cpu));
 
-    // Synchronize inputs & reset to clk_pix (which is also clk_cpu)
+    // Synchronize inputs & reset to clk_cpu
     logic [7:0] rst_shift = 8'hff;
     logic [3:0] btn_s1, btn_s2, btn_q;
     logic [1:0] sw_s1, sw_s2;
 
-    always_ff @(posedge clk_pix or negedge locked) begin
+    always_ff @(posedge clk_cpu or negedge locked) begin
         if (!locked) begin
             rst_shift <= 8'hff;
             btn_s1    <= '0;
@@ -93,7 +96,7 @@ module artyz7_top #(
     // Boot ROMs (select hello.uc vs display.uc via SW0, latched out of reset)
     // ---------------------------------------------------------------------
     logic        boot_sel_display;
-    always_ff @(posedge clk_pix) begin
+    always_ff @(posedge clk_cpu) begin
         if (rst_cpu) boot_sel_display <= sw_s2[0];
     end
 
@@ -103,14 +106,14 @@ module artyz7_top #(
     logic [31:0] hello_status, disp_status, boot_status;
 
     boot_rom #(.DEPTH(512), .BOOT_FILE(HELLO_BOOT)) rom_hello (
-        .clk_i(clk_pix), .rst_i(rst_cpu || boot_sel_display),
+        .clk_i(clk_cpu), .rst_i(rst_cpu || boot_sel_display),
         .record_o(hello_rec), .boot_valid_o(hello_valid),
         .boot_ready_i(boot_ready && !boot_sel_display),
         .start_o(hello_start), .status_o(hello_status)
     );
 
     boot_rom #(.DEPTH(512), .BOOT_FILE(DISPLAY_BOOT)) rom_disp (
-        .clk_i(clk_pix), .rst_i(rst_cpu || !boot_sel_display),
+        .clk_i(clk_cpu), .rst_i(rst_cpu || !boot_sel_display),
         .record_o(disp_rec), .boot_valid_o(disp_valid),
         .boot_ready_i(boot_ready && boot_sel_display),
         .start_o(disp_start), .status_o(disp_status)
@@ -133,7 +136,7 @@ module artyz7_top #(
     logic [15:0] gc_entry;
     assign       start = start_request && halted && !booted;
 
-    always_ff @(posedge clk_pix) begin
+    always_ff @(posedge clk_cpu) begin
         if (rst_cpu) begin
             booted    <= 1'b0;
             gc_enable <= 1'b0;
@@ -145,7 +148,7 @@ module artyz7_top #(
             booted <= 1'b1;
         end
     end
-    always_ff @(posedge clk_pix) begin
+    always_ff @(posedge clk_cpu) begin
         if (rst_cpu) svc_sent <= 1'b0;
         else if (svc_valid && svc_ready) svc_sent <= 1'b1;
         else if (svc_sent && rsp_valid)  svc_sent <= 1'b0;
@@ -155,7 +158,7 @@ module artyz7_top #(
     // Monitor controls (BTN2 toggles pause/monitor, BTN3 flips page)
     // ---------------------------------------------------------------------
     logic monitor, monitor_page;
-    always_ff @(posedge clk_pix) begin
+    always_ff @(posedge clk_cpu) begin
         if (rst_cpu) begin
             monitor      <= 1'b0;
             monitor_page <= 1'b0;
@@ -195,7 +198,7 @@ module artyz7_top #(
 
     /* verilator lint_off PINCONNECTEMPTY */
     logik #(.CODE_WORDS(CODE_WORDS)) processor (
-        .clk_i(clk_pix), .rst_i(rst_cpu),
+        .clk_i(clk_cpu), .rst_i(rst_cpu),
         .boot_valid_i(boot_valid && !record_service), .boot_ready_o(logik_boot_ready),
         .boot_space_i(record[57:56]), .boot_addr_i(record[47:32]),
         .boot_lane_i(record[50:48]), .boot_data_i(record[31:0]),
@@ -234,7 +237,7 @@ module artyz7_top #(
     );
 
     objekt #(.PAGER_BITS(PAGER_BITS), .MEMORY_WORDS(MEMORY_WORDS), .DEBUG_PORT(0)) core (
-        .clk_i(clk_pix), .rst_i(rst_cpu), .run_i(!halted), .low_space_o(low_space),
+        .clk_i(clk_cpu), .rst_i(rst_cpu), .run_i(!halted), .low_space_o(low_space),
         .gc_enable_i(gc_enable), .gc_active_i(gc_active), .gc_explicit_i(gc_explicit),
         .gc_valid_i(gc_valid), .gc_ready_o(gc_ready), .gc_operation_i(gc_operation),
         .gc_data_i(gc_data), .gc_root_i(gc_root),
@@ -278,7 +281,7 @@ module artyz7_top #(
 
     // On-chip BRAM object body memory (Stage 1; replaced by Zynq PS DDR3 HP0 in Stage 2)
     bram_object_memory #(.MEMORY_WORDS(MEMORY_WORDS)) object_ram (
-        .clk_i(clk_pix), .rst_i(rst_cpu),
+        .clk_i(clk_cpu), .rst_i(rst_cpu),
         .mem_valid_i(mem_valid), .mem_ready_o(mem_ready), .mem_write_i(mem_write),
         .mem_addr_i(mem_addr), .mem_data_i(mem_data),
         .mem_rsp_valid_o(mem_rsp_valid), .mem_rsp_ready_i(mem_rsp_ready),
@@ -327,7 +330,7 @@ module artyz7_top #(
     endcase
 
     display screen (
-        .clk_i(clk_pix), .rst_i(rst_cpu),
+        .clk_i(clk_cpu), .rst_i(rst_cpu),
         .valid_i(io_valid && io_ready && io_display), .write_i(io_write),
         .offset_i(io_bank[5:0]), .data_i(io_data),
         .result_o(display_result), .error_o(display_error),
@@ -338,7 +341,7 @@ module artyz7_top #(
     assign io_ready    = !io_pending;
     assign io_response = io_pending;
 
-    always_ff @(posedge clk_pix) begin
+    always_ff @(posedge clk_cpu) begin
         if (rst_cpu) begin
             io_pending <= 1'b0;
             io_refused <= '0;
@@ -360,7 +363,7 @@ module artyz7_top #(
     end
 
     perf_counters counters (
-        .clk_i(clk_pix), .rst_i(rst_cpu),
+        .clk_i(clk_cpu), .rst_i(rst_cpu),
         .retire_i(retired && !gc_active), .dispatch_i(dispatched),
         .command_i(cmd_valid && cmd_ready), .collecting_i(gc_active),
         .store_i(1'b0), .rows_o(perf_rows)
@@ -382,7 +385,7 @@ module artyz7_top #(
             default: scan_address = '0;
         endcase
     end
-    always_ff @(posedge clk_pix) begin
+    always_ff @(posedge clk_cpu) begin
         if (rst_cpu) begin
             scan_slot <= '0;
             scan_hold <= 1'b0;
