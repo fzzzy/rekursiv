@@ -111,14 +111,34 @@ module logik_stacks #(
             ((compact_code_i == 0 && alu_i != 0) || (compact_code_i == 1 && alu_i > 1));
     end
 
+    // Separate the registered RAM reads from reset, validity and write
+    // forwarding. Port A always uses the pre-edge pointer. A write also
+    // refreshes the cached register without relying on RAM collision mode.
+    wire [ADDRESS_BITS-1:0] ea = esp[ADDRESS_BITS-1:0];
+    wire [ADDRESS_BITS-1:0] ca = csp[ADDRESS_BITS-1:0];
+    object_word_t eval_q, eval_forward;
+    stack_address_t ctrl_q, ctrl_forward;
+    logic use_eval_q, use_ctrl_q;
+    always_ff @(posedge clk_i) begin
+        if (retire_i && !rst_i) begin
+            if (evaluation_operation_i == ESTK_READ) eval_q <= evaluation[ea];
+            else if (evaluation_operation_i != ESTK_HOLD) evaluation[ea] <= evaluation_write;
+            if (control_operation_i == CSTK_READ) ctrl_q <= control[ca];
+            else if (control_operation_i != CSTK_HOLD) control[ca] <= control_write;
+        end
+    end
+    assign estkr = use_eval_q ? eval_q : eval_forward;
+    assign cstkr = use_ctrl_q ? ctrl_q : ctrl_forward;
     always_ff @(posedge clk_i) begin
         if (rst_i) begin
             sp <= '0;
             esp <= '0;
             csp <= '0;
             ap <= '0;
-            estkr <= '0;
-            cstkr <= '0;
+            use_eval_q <= 0;
+            use_ctrl_q <= 0;
+            eval_forward <= '0;
+            ctrl_forward <= '0;
             eval_valid <= '0;
             ctrl_valid <= '0;
         end else if (retire_i) begin
@@ -126,23 +146,15 @@ module logik_stacks #(
             esp <= next_esp[23:0];
             csp <= next_csp[23:0];
             if (load_ap_i) ap <= bus_i[23:0];
-
-            // Data access uses the pre-edge address. A simultaneous pointer
-            // change prepares the *next* access. Every write refreshes the cache,
-            // including argument stores away from the current logical top.
-            if (evaluation_operation_i == ESTK_READ) begin
-                estkr <= eval_valid[esp[ADDRESS_BITS-1:0]] ? evaluation[esp[ADDRESS_BITS-1:0]] : '0;
-            end else if (evaluation_operation_i != ESTK_HOLD) begin
-                evaluation[esp[ADDRESS_BITS-1:0]] <= evaluation_write;
-                eval_valid[esp[ADDRESS_BITS-1:0]] <= 1;
-                estkr <= evaluation_write;
+            if (evaluation_operation_i != ESTK_HOLD) begin
+                use_eval_q <= evaluation_operation_i == ESTK_READ && eval_valid[ea];
+                eval_forward <= evaluation_operation_i == ESTK_READ ? '0 : evaluation_write;
+                if (evaluation_operation_i != ESTK_READ) eval_valid[ea] <= 1;
             end
-            if (control_operation_i == CSTK_READ) begin
-                cstkr <= ctrl_valid[csp[ADDRESS_BITS-1:0]] ? control[csp[ADDRESS_BITS-1:0]] : '0;
-            end else if (control_operation_i != CSTK_HOLD) begin
-                control[csp[ADDRESS_BITS-1:0]] <= control_write;
-                ctrl_valid[csp[ADDRESS_BITS-1:0]] <= 1;
-                cstkr <= control_write;
+            if (control_operation_i != CSTK_HOLD) begin
+                use_ctrl_q <= control_operation_i == CSTK_READ && ctrl_valid[ca];
+                ctrl_forward <= control_operation_i == CSTK_READ ? '0 : control_write;
+                if (control_operation_i != CSTK_READ) ctrl_valid[ca] <= 1;
             end
         end
     end

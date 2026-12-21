@@ -57,7 +57,10 @@ module logik_store #(
     /* verilator lint_off UNUSEDPARAM */
     localparam NAM_STYLE = NAM_WORDS > 256 ? "block" : "distributed";
     /* verilator lint_on UNUSEDPARAM */
-    (* ram_style = NAM_STYLE *) object_word_t nam [0:NAM_WORDS-1];
+    (* ram_style = NAM_STYLE *) logic [31:0] nam_low [0:NAM_WORDS-1];
+    (* ram_style = NAM_STYLE *) logic [7:0] nam_high [0:NAM_WORDS-1];
+    object_word_t nam_q;
+    logic nam_loaded;
     micro_address_t opcode_map [0:1023];
     logic [1:0] nam_valid [0:NAM_WORDS-1];
     logic [1023:0] map_valid;
@@ -81,10 +84,17 @@ module logik_store #(
     wire [NAM_BITS-1:0] nam_address = load_nam ? apc[NAM_BITS-1:0] : boot_address_i[NAM_BITS-1:0];
     always_ff @(posedge clk_i) begin
         if (load_nam || (boot_nam && !boot_lane_i[0]))
-            nam[nam_address][31:0] <= load_nam ? bus_i[31:0] : boot_data_i;
+            nam_low[nam_address] <= load_nam ? bus_i[31:0] : boot_data_i;
         if (load_nam || (boot_nam && boot_lane_i[0]))
-            nam[nam_address][39:32] <= load_nam ? bus_i[39:32] : boot_data_i[7:0];
+            nam_high[nam_address] <= load_nam ? bus_i[39:32] : boot_data_i[7:0];
     end
+
+    // Keep the synchronous memory output free of reset and bypass muxes.
+    always_ff @(posedge clk_i) begin
+        if (retire_i && fetch_nam_i)
+            nam_q <= {nam_high[apc[NAM_BITS-1:0]], nam_low[apc[NAM_BITS-1:0]]};
+    end
+    assign {opcode, operand} = nam_loaded ? nam_q : '0;
 
     // Invalidate both lanes alongside the control-store sweep. Supported
     // profiles have no more NAM words than control words.
@@ -173,8 +183,7 @@ module logik_store #(
         if (rst_i) begin
             map_valid <= '0; roots_valid<='0;
             apc <= '0;
-            opcode <= '0;
-            operand <= '0;
+            nam_loaded <= 0;
             buffered_valid <= 0;
             held_operand <= '0;
             dispatch <= '0;
@@ -211,7 +220,7 @@ module logik_store #(
                     // previous one visible until its handler dispatches.
                     if (!buffered_valid || take_operand_i) held_operand <= operand;
                     buffered_valid <= ahead_i;
-                    {opcode, operand} <= nam[apc[NAM_BITS-1:0]];
+                    nam_loaded <= 1;
                 end
                 if (fetch_map_i) dispatch <= opcode_map[opcode];
             end
