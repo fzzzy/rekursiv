@@ -94,6 +94,23 @@ Menu press and release went from 588,788 and 423,063 to 546,914 and
 clock the median was 265,386 and the slowest took 2,967,798. These
 figures measure the next changed blit. They exclude scanout.
 
+To reproduce the historical input timing on this branch, point
+REKURSIV_ST80_DIR at an absolute path. Use the replay function above.
+The first checkout adds only the driver to the original code. The
+second checkout adds clock sampling to the last pre-fill interpreter.
+Keep generated observations outside those checkouts.
+
+```sh
+root=$PWD
+git worktree add --detach target/original cac7b0d
+git worktree add --detach target/timed dff4172
+driver=crates/rekursiv-emulator/examples/replay.rs
+git show "e8dd5b9:$driver" > "target/timed/$driver"
+(cd target/original && replay interactive "$root/target/original-run")
+(cd target/timed && replay interactive "$root/target/timed-run" "$root/target/original-run")
+REPLAY_CLOCK=target/timed-run/clock replay interactive target/review target/original-run
+```
+
 The opt-in variants below are independent experiments. Measurements
 are relative to the named intermediate builds. The default includes
 the allocation cursor, send and return changes, fill loop, contiguous
@@ -119,9 +136,27 @@ has already selected and checked the sender. Block homes still require
 a separate reload. Headers remain live reads so edits are immediately
 visible, including edits through aliases.
 
-Together these changes reduce the interactive run from 92,711,215 to
-91,397,835 retirements, 208.229 to 207.435 estimated cycles per bytecode,
-and 4,490 to 4,479 control words. Both replay traces and frames match.
+Each isolated run starts with the allocation cursor change. All
+interactive traces and phase images matched with the recorded clock.
+Both normal-clock workloads matched with the three changes together.
+
+| Change | Control words | Mutator instructions | Estimated cycles/bytecode |
+| --- | ---: | ---: | ---: |
+| Cursor only | 4,490 | 92,711,215 | 208.229 |
+| Copy small argument lists | 4,487 | 92,368,177 | 208.134 |
+| Compact SP while clearing operands | 4,489 | 92,630,712 | 208.162 |
+| Reuse sender and overlap return work | 4,483 | 91,821,376 | 207.597 |
+| All three | 4,479 | 91,397,835 | 207.435 |
+
+A separate trial on the final interpreter widened the 512-entry method
+cache to four fields per entry. The fourth stored a 16-bit header guard
+and the predecoded method flag above it. A hit still had to fetch the
+live header and check the guard. A mismatch decoded the current header.
+This also kept the existing flush and identity exchange behavior. Even
+with no stale guards observed and identical traces and pixels, reads
+rose by 235,226 and writes by 13,677. The variant needed 4,504 control
+words, 84,474,159 retirements and 203.086 estimated cycles per bytecode
+against 200.075. The branch keeps the three-field cache.
 
 ## BitBlt
 
@@ -171,6 +206,10 @@ guest reads and during collection. OPEN_ROW keeps at most one row open
 for the next demanded column. Only a completed miss fills the cache.
 Writes and refresh close the row, and the last column auto-precharges.
 
+The standard paging demo issued 559 RAM reads, all hits, and 3,904
+physical writes. There was no chip read run to accelerate. See the
+[clock trials](mega65.md#clock-experiment) for the SD-backed simulation.
+
 The interactive replay issued 12,200,187 RAM requests. Of 6,514,051
 reads, 6,074,959 hit the cache. The remaining 439,092 used 301,067
 runs (1.46 words per run, maximum 13). Allowing open rows increased
@@ -198,6 +237,10 @@ overwrites and fetches the last NAM word. Tested configurations include
 256/32, 1024/64, 2048/32 and 4096/128. The simulation wrapper requests
 combinational debug reads so it can inspect all stack slots between
 edges. The board uses a registered monitor port shared with root reads.
+At 4096/512, Vivado inferred five additional RAMB36 blocks for NAM,
+two RAMB36 blocks and a RAMB18 for the two stacks. The entire design
+used 344 of 365 tiles. The validity bits allow reset without clearing
+the RAM arrays through hundreds of concurrent writes.
 
 ## Method bytes in NAM
 
@@ -206,7 +249,7 @@ CompiledMethod oop (5164 in this image), demand, or object (default).
 The same choice applies to the board boot generator. A window above
 the dispatch table holds a predecoded opcode and its byte guard per
 slot. The fixed profile preloads one whole method, including its
-operands. Demand fills one byte on a miss with eight extra instructions
+operands. Demand fills one byte on a miss with seven extra instructions
 including WRNAM. The window uses half the configured NAM for cheap
 power-of-two indexing. It needs at least 512 total words.
 
@@ -222,11 +265,11 @@ map in parallel. Cache flush and primitive fallback need no new state.
 
 | Profile | Hits | Misses | Mutator instructions | Estimated cycles/bytecode |
 | --- | ---: | ---: | ---: | ---: |
-| Object | — | — | 84,280,738 | 200.571 |
-| Fixed | 93,405 | 1,106,595 | 94,800,523 | 209.338 |
-| Demand | 434,726 | 765,274 | 99,133,478 | 212.949 |
+| Object | — | — | 83,686,864 | 200.075 |
+| Fixed | 93,405 | 1,106,595 | 94,206,649 | 208.841 |
+| Demand | 434,726 | 765,274 | 98,539,604 | 212.452 |
 
-Both 1K runs matched the entire interactive trace and phase pixels
+With the final dispatch operands, both 1K runs matched the entire interactive trace and phase pixels
 with the recorded clock. Even a hit requires the original object read
 and extra validation. No capacity makes this scheme a speedup. Whole
 method residency estimates based solely on reuse omit those costs.
@@ -295,8 +338,8 @@ With the recorded clock, all dispatches and frames then matched. Of
 116,533 activations, 3,443 used the stacks. The other 113,090 still used
 guest contexts, including 25,535 allocations. Total allocations stayed
 at 49,615. Field reads fell from 6,486,958 to 6,475,790 and writes from
-4,927,117 to 4,906,459. Estimated cycles per bytecode fell from 200.571
-to 200.165, about 1.83 clocks saved per send across 266,682 sends.
+4,927,117 to 4,906,459. With the final dispatch table, estimated cycles per bytecode fell
+from 200.075 to 199.668, about 1.83 clocks saved per send across 266,682 sends.
 Keep this narrow prototype opt-in. It does not spill a chain of live
 stack frames or virtualize general Smalltalk contexts.
 
