@@ -14,6 +14,7 @@
 //   the processor. The start record says whether collection is enabled and
 //   where the collector begins.
 module rekursiv_system #(
+    parameter integer CLK_HZ = 25_200_000,
     parameter integer PAGER_BITS = 15,
     parameter integer MEMORY_WORDS = 8388608,
     parameter integer CODE_WORDS = 8192,
@@ -229,7 +230,7 @@ module rekursiv_system #(
     // ---------------------------------------------------------------------
     // Object memory: SDRAM, checked at power-up before the machine boots.
     // ---------------------------------------------------------------------
-    object_memory #(.MEMORY_WORDS(MEMORY_WORDS)) object_ram (
+    object_memory #(.CLK_HZ(CLK_HZ), .MEMORY_WORDS(MEMORY_WORDS)) object_ram (
         .clk_i, .rst_i,
         .mem_valid_i(mem_valid), .mem_ready_o(mem_ready), .mem_write_i(mem_write),
         .mem_addr_i(mem_addr), .mem_data_i(mem_data),
@@ -244,7 +245,7 @@ module rekursiv_system #(
     // ---------------------------------------------------------------------
     // Backing store: the disk processor.
     // ---------------------------------------------------------------------
-    disk_processor #(.FIRMWARE(FIRMWARE)) disk (
+    disk_processor #(.CLK_HZ(CLK_HZ), .FIRMWARE(FIRMWARE)) disk (
         .clk_i, .rst_i,
         .store_valid_i(store_valid), .store_ready_o(store_ready), .store_op_i(store_op),
         .store_ref_i(store_ref), .store_class_i(store_class), .store_size_i(store_size),
@@ -292,17 +293,17 @@ module rekursiv_system #(
     logic key_valid, key_down, button_a, button_b;
     logic [7:0] key_code;
     logic [1:0] x_step, x_negative, y_step, y_negative;
-    keyboard keys (.clk_i, .rst_i, .kb_clock_o, .kb_data_o, .kb_data_i, .held_o(keys_held_o),
+    keyboard #(.CLK_HZ(CLK_HZ)) keys (.clk_i, .rst_i, .kb_clock_o, .kb_data_o, .kb_data_i, .held_o(keys_held_o),
                    .key_valid_o(key_valid), .key_code_o(key_code), .key_down_o(key_down));
-    mouse mouse_a (.clk_i, .rst_i, .up_n_i(joy_a_n_i[0]), .down_n_i(joy_a_n_i[1]),
+    mouse #(.CLK_HZ(CLK_HZ)) mouse_a (.clk_i, .rst_i, .up_n_i(joy_a_n_i[0]), .down_n_i(joy_a_n_i[1]),
                    .left_n_i(joy_a_n_i[2]), .right_n_i(joy_a_n_i[3]), .fire_n_i(joy_a_n_i[4]),
                    .x_step_o(x_step[0]), .x_negative_o(x_negative[0]),
                    .y_step_o(y_step[0]), .y_negative_o(y_negative[0]), .button_o(button_a));
-    mouse mouse_b (.clk_i, .rst_i, .up_n_i(joy_b_n_i[0]), .down_n_i(joy_b_n_i[1]),
+    mouse #(.CLK_HZ(CLK_HZ)) mouse_b (.clk_i, .rst_i, .up_n_i(joy_b_n_i[0]), .down_n_i(joy_b_n_i[1]),
                    .left_n_i(joy_b_n_i[2]), .right_n_i(joy_b_n_i[3]), .fire_n_i(joy_b_n_i[4]),
                    .x_step_o(x_step[1]), .x_negative_o(x_negative[1]),
                    .y_step_o(y_step[1]), .y_negative_o(y_negative[1]), .button_o(button_b));
-    workstation station (
+    workstation #(.CLK_HZ(CLK_HZ)) station (
         .clk_i, .rst_i, .valid_i(io_valid && io_ready && io_station), .write_i(io_write),
         .address_i(io_address[11:0]), .data_i(io_data), .result_o(station_result),
         .error_o(station_error), .irq_o(irq),
@@ -343,7 +344,7 @@ module rekursiv_system #(
         end else if (io_response && io_response_ready) io_pending <= 1'b0;
     end
 
-    perf_counters counters (
+    perf_counters #(.CLK_HZ(CLK_HZ)) counters (
         .clk_i, .rst_i, .retire_i(retired && !gc_active), .dispatch_i(dispatched),
         .command_i(cmd_valid && cmd_ready), .collecting_i(gc_active),
         .store_i(store_valid && store_ready), .rows_o(perf_o));

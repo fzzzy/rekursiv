@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH SHL-2.1
 // SDRAM controller against the chip model: address-line and data patterns,
 // then random writes and reads checked against a reference. Run by sim/sdram.sh.
-module sdram_tb;
+module sdram_tb #(parameter integer CLK_HZ = 25_200_000);
     logic clk = 0, rst = 1;
     always #5 clk = ~clk;
 
@@ -13,7 +13,7 @@ module sdram_tb;
     logic [12:0] a;
     logic [15:0] dq_out, dq_in;
 
-    sdram #(.CLK_HZ(12_600_000)) dut (
+    sdram #(.CLK_HZ(CLK_HZ)) dut (
         .clk_i(clk), .rst_i(rst),
         .valid_i(valid), .ready_o(ready), .write_i(write), .addr_i(addr), .wdata_i(wdata),
         .rsp_valid_o(rsp_valid), .rdata_o(rdata),
@@ -60,7 +60,7 @@ module sdram_tb;
             access($urandom_range(0, 1) == 1, at, {$urandom, $urandom});
         end
         if (errors == 0 && chip.errors == 0) $display("PASS (%0d refreshes)", chip.refreshes);
-        else $display("FAIL: %0d data errors, %0d protocol violations", errors, chip.errors);
+        if (errors != 0 || chip.errors != 0) $fatal(1, "memory check failed");
         $finish;
     end
 endmodule

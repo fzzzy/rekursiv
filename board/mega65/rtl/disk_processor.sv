@@ -44,6 +44,7 @@
 //                        OBJEKT service operation, a start record (kind 2)
 //                        starts the processor
 module disk_processor #(
+    parameter integer CLK_HZ = 25_200_000,
     parameter integer RAM_BYTES = 65536,
     parameter FIRMWARE = "firmware.mem"
 )(
@@ -137,7 +138,8 @@ module disk_processor #(
     logic [7:0]  sd_read_data, sd_write_data;
 
     // 25.2 MHz: 394 kHz for setup, 12.6 MHz for transfers.
-    sd_spi #(.SLOW_DIVIDE(32), .FAST_DIVIDE(1)) sd (
+    localparam integer SPI_SCALE = CLK_HZ / 25_200_000;
+    sd_spi #(.SLOW_DIVIDE(32 * SPI_SCALE), .FAST_DIVIDE(SPI_SCALE)) sd (
         .clk_i, .rst_i,
         .sd_clk_o, .sd_cs_n_o, .sd_mosi_o, .sd_miso_i,
         .valid_i(sd_valid), .ready_o(sd_ready), .write_i(sd_write), .sector_i(sd_sector),

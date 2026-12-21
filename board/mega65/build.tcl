@@ -15,7 +15,10 @@ read_verilog -sv [concat [glob $here/rtl/*.sv] \
 read_mem $out/loader.mem
 read_xdc $here/mega65r6.xdc
 
-synth_design -top mega65_top -part $part \
+set fast 0
+if {[info exists ::env(FAST_CORE)]} { set fast $::env(FAST_CORE) }
+if {$fast ni {0 1}} { error "FAST_CORE must be 0 or 1" }
+synth_design -top mega65_top -part $part -generic FAST_CORE=$fast \
     -include_dirs [list $root $root/rtl $root/vendor/hardfloat/source $root/vendor/hardfloat/source/RISCV]
 # Vivado 2026.1 can stall on the block RAM power optimization pass.
 # Select the logic and clock buffer optimizations explicitly to skip it.
@@ -25,7 +28,7 @@ route_design
 
 report_utilization    -file $out/utilization.rpt
 report_utilization -hierarchical -hierarchical_depth 3 -file $out/utilization_modules.rpt
-report_timing_summary -file $out/timing.rpt
+report_timing_summary -report_unconstrained -file $out/timing.rpt
 # The worst setup paths, one per endpoint, to see what limits the clock.
 report_timing -setup -max_paths 50 -nworst 1 -unique_pins -file $out/timing_paths.rpt
 write_checkpoint -force $out/routed.dcp

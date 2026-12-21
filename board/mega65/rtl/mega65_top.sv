@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0 WITH SHL-2.1
 // MEGA65 R6 top level for the first rekursiv bring-up. The machine runs at
-// 25.2 MHz; its debug display and status are drawn at 640x480 60 Hz on the
+// 25.2 or 50.4 MHz; its debug display and status are drawn at 640x480 60 Hz on the
 // HDMI connector (plain DVI) and the VGA connector. Both clocks come from one
 // MMCM, so their crossing is timed as a synchronous path.
 //
@@ -8,7 +8,7 @@
 // run without a fault; red on a processor fault.
 //
 // Port names follow the MiSTer2MEGA65 R6 pin constraint file.
-module mega65_top (
+module mega65_top #(parameter bit FAST_CORE = 0) (
     input  logic       clk_i,            // 100 MHz
 
     // HDMI connector
@@ -147,9 +147,9 @@ module mega65_top (
 
     // ---------------------------------------------------------------------
     // Clocks: VCO = 100 / 5 * 31.5 = 630 MHz.
-    //   CLKOUT0 126 MHz  TMDS serialiser (5x pixel)
+    //   CLKOUT2 126 MHz  TMDS serialiser (5x pixel)
     //   CLKOUT1 25.2 MHz pixel clock
-    //   CLKOUT2 25.2 MHz machine clock
+    //   CLKOUT0 25.2 or 50.4 MHz machine clock (fractional divider)
     // ---------------------------------------------------------------------
     logic clk_pix, clk_x5, clk_cpu, clk_pix_raw, clk_x5_raw, clk_cpu_raw, clk_fb, locked;
 
@@ -157,13 +157,13 @@ module mega65_top (
         .CLKIN1_PERIOD   (10.0),
         .DIVCLK_DIVIDE   (5),
         .CLKFBOUT_MULT_F (31.5),
-        .CLKOUT0_DIVIDE_F(5.0),
+        .CLKOUT0_DIVIDE_F(FAST_CORE ? 12.5 : 25.0),
         .CLKOUT1_DIVIDE  (25),
-        .CLKOUT2_DIVIDE  (25)
+        .CLKOUT2_DIVIDE  (5)
     ) mmcm (
         .CLKIN1(clk_i), .CLKFBIN(clk_fb), .CLKFBOUT(clk_fb), .CLKFBOUTB(),
-        .CLKOUT0(clk_x5_raw), .CLKOUT0B(), .CLKOUT1(clk_pix_raw), .CLKOUT1B(),
-        .CLKOUT2(clk_cpu_raw), .CLKOUT2B(), .CLKOUT3(), .CLKOUT3B(),
+        .CLKOUT0(clk_cpu_raw), .CLKOUT0B(), .CLKOUT1(clk_pix_raw), .CLKOUT1B(),
+        .CLKOUT2(clk_x5_raw), .CLKOUT2B(), .CLKOUT3(), .CLKOUT3B(),
         .CLKOUT4(), .CLKOUT5(), .CLKOUT6(),
         .LOCKED(locked), .PWRDWN(1'b0), .RST(1'b0)
     );
@@ -205,7 +205,7 @@ module mega65_top (
     ODDR #(.DDR_CLK_EDGE("SAME_EDGE")) sdram_clk_fwd (
         .C(clk_cpu), .CE(1'b1), .D1(1'b0), .D2(1'b1), .R(1'b0), .S(1'b0), .Q(sdram_clk_o)
     );
-    rekursiv_system #(.FIRMWARE("loader.mem")) machine (
+    rekursiv_system #(.CLK_HZ(FAST_CORE ? 50_400_000 : 25_200_000), .FIRMWARE("loader.mem")) machine (
         .clk_i(clk_cpu), .rst_i(rst_cpu),
         .sd_clk_o(sd2_clk_o), .sd_cs_n_o(sd2_reset_o), .sd_mosi_o(sd2_mosi_o),
         .sd_miso_i(sd2_miso_i), .disk_display_o(disk_rows),

@@ -4,9 +4,8 @@
 // four consecutive columns, read or written as one burst of four, so a word
 // never crosses a row. Machine words use the low 40 bits.
 //
-// Everything runs on the machine clock. The controller leaves one cycle for
-// tRCD, tRP and write recovery and two for tRC and tMRD, so the clock must
-// stay below about 33 MHz for the -6 part (tRC is 60 ns). The board sends the chip the
+// Everything runs on the machine clock. The 50.4 MHz profile adds a cycle
+// before column commands and allows four clocks for refresh recovery. The board sends the chip the
 // inverted clock, so the chip samples commands mid-cycle and its read data
 // (CAS latency 2) is stable at the controller's edges.
 //
@@ -51,9 +50,12 @@ module sdram #(
     localparam integer POWER_UP_CYCLES = CLK_HZ / 5000 + 1;
     localparam integer REFRESH_CYCLES = CLK_HZ / 1_000_000 * 7;
 
+    localparam bit FAST = CLK_HZ > 33_000_000;
+    localparam logic [15:0] REFRESH_DELAY = FAST ? 16'd3 : 16'd1;
+
     typedef enum logic [3:0] {
         POWER_UP, INIT_PRECHARGE, INIT_REFRESH, INIT_MODE, IDLE,
-        REFRESH_WAIT, ACTIVATE, READ_WAIT, WRITE_DATA, RECOVER
+        REFRESH_WAIT, ROW_WAIT, ACTIVATE, READ_WAIT, WRITE_DATA, RECOVER
     } state_t;
     state_t state;
 
@@ -101,30 +103,30 @@ module sdram #(
                     command <= PRECHARGE;
                     sdram_a_o <= 13'b0_0100_0000_0000;   // A10: all banks
                     step <= 4'd8;
-                    timer <= 16'd1;
+                    timer <= REFRESH_DELAY;
                     state <= INIT_REFRESH;
                 end
-                // Eight refreshes, each followed by an idle cycle.
+                // Eight refreshes with a full recovery interval.
                 INIT_REFRESH: begin
                     if (timer != 0) timer <= timer - 1'b1;
                     else if (step != 0) begin
                         command <= REFRESH;
                         step <= step - 1'b1;
-                        timer <= 16'd1;
+                        timer <= REFRESH_DELAY;
                     end else state <= INIT_MODE;
                 end
                 INIT_MODE: begin
                     command <= LOAD_MODE;
                     sdram_ba_o <= 2'b00;
                     sdram_a_o <= MODE;
-                    timer <= 16'd1;
+                    timer <= REFRESH_DELAY;
                     state <= REFRESH_WAIT;
                 end
                 IDLE: begin
                     if (refresh_due) begin
                         command <= REFRESH;
                         refresh_due <= 1'b0;
-                        timer <= 16'd1;
+                        timer <= REFRESH_DELAY;
                         state <= REFRESH_WAIT;
                     end else if (valid_i) begin
                         request_write <= write_i;
@@ -133,9 +135,10 @@ module sdram #(
                         command <= ACTIVE;
                         sdram_ba_o <= addr_i[22:21];
                         sdram_a_o <= addr_i[20:8];
-                        state <= ACTIVATE;
+                        state <= FAST ? ROW_WAIT : ACTIVATE;
                     end
                 end
+                ROW_WAIT: state <= ACTIVATE;
                 REFRESH_WAIT: begin
                     if (timer != 0) timer <= timer - 1'b1;
                     else state <= IDLE;

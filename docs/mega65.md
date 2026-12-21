@@ -99,3 +99,31 @@ All internal endpoints were constrained. The constraints omit external
 delays for 28 inputs and 73 outputs. Vivado also warned about asynchronous
 reset paths to block RAM controls. The `hello` and paging programs passed
 in simulation. This revision still needs a run on physical hardware.
+
+## Clock experiment
+
+The default is 25.2 MHz. Set FAST_CORE=1 for an experimental 50.4 MHz
+build. The pixel and serializer clocks stay at 25.2 and 126 MHz. The
+machine uses the MMCM fractional output, with the same 630 MHz VCO.
+All clocks remain related and timed. Reset releases through separate
+shift registers. Display reads use the pixel port. The panel samples
+status on vertical blanking. Keyboard, button debounce, workstation,
+panel and SPI dividers follow the machine rate. Firmware polls completion
+bits. SDRAM gets an extra row setup cycle and longer refresh recovery.
+These simulations check protocol and data, leaving external pin timing
+and on-board behavior to verify before use.
+
+```sh
+CLK_HZ=50400000 board/mega65/sim/sdram.sh
+CLK_HZ=50400000 board/mega65/sim/object_memory.sh
+CLK_HZ=50400000 COLLECTOR=none board/mega65/sim.sh board/mega65/paging.uc +check_paging +cycles=200000000
+FAST_CORE=1 board/mega65/build.sh
+```
+
+The original b0207f0 route with Vivado 2026.1 used 43,265 LUTs,
+20,504 registers and 336.5 BRAM tiles. Worst setup and hold slack
+were +1.678 and +0.073 ns. The slowest path crossed binary64 arithmetic
+from operand B to the result register (37.764 ns data path). There
+were no unconstrained internal endpoints, but 28 inputs and 73 outputs
+lacked external delays. The build retains its timing check before
+bitstream generation.

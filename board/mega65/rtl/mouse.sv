@@ -2,7 +2,7 @@
 // An Atari ST mouse on a joystick port: quadrature on the four direction
 // lines (pin 1 XB, 2 XA, 3 YA, 4 YB) and the left button on the fire line.
 // Each edge of either phase is one step. Outputs pulse for one cycle.
-module mouse (
+module mouse #(parameter integer CLK_HZ = 25_200_000) (
     input  logic clk_i,
     input  logic rst_i,
     input  logic up_n_i,      // pin 1: XB
@@ -17,7 +17,7 @@ module mouse (
     output logic button_o
 );
     logic [4:0] first, second, settled;
-    logic [15:0] debounce;
+    logic [(CLK_HZ > 25_200_000 ? 16 : 15):0] debounce;
     always_ff @(posedge clk_i) begin
         first <= {fire_n_i, right_n_i, left_n_i, down_n_i, up_n_i};
         second <= first;
