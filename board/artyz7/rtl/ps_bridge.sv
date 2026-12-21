@@ -91,6 +91,7 @@ module ps_bridge (
     input  logic [31:0] build_i,
     input  logic [31:0] io_refused_i,
     input  logic [31:0] debug_i [8],
+    input  logic [31:0] perf_i [8],
     output logic [31:0] host_display_o [8],
 
     // OBJEKT backing-store channel
@@ -248,6 +249,15 @@ module ps_bridge (
             10'h028: rd_val = {8'd0, mb_offset};
             10'h029: rd_val = mb_data[31:0];
             10'h02A: rd_val = {24'd0, mb_data[39:32]};
+            // 0x0F0..0x10C: perf_counters[0..7] (BCD decimal digits)
+            10'h03C: rd_val = perf_i[0];
+            10'h03D: rd_val = perf_i[1];
+            10'h03E: rd_val = perf_i[2];
+            10'h03F: rd_val = perf_i[3];
+            10'h040: rd_val = perf_i[4];
+            10'h041: rd_val = perf_i[5];
+            10'h042: rd_val = perf_i[6];
+            10'h043: rd_val = perf_i[7];
             default: rd_val = 32'd0;
         endcase
     end

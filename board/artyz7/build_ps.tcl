@@ -1,6 +1,9 @@
 # Vivado project-mode build of Rekursiv Stage 2 (Zynq PS + DDR3 HP0 + GP0 bridge + HDMI)
 # Generates both the bitstream and ps7_init.tcl for XSDB JTAG bring-up.
 set part xc7z020clg400-1
+set cpu_div [expr {[info exists env(CPU_DIV)] ? $env(CPU_DIV) : 40}]
+set clk_hz  [expr {[info exists env(CLK_HZ)]  ? $env(CLK_HZ)  : 25195313}]
+puts "Building Arty Z7-20 PS7 with CPU_DIV=$cpu_div CLK_HZ=$clk_hz" 
 set here [file dirname [file normalize [info script]]]
 set root [file normalize $here/../..]
 set out  $here/build_ps
@@ -25,7 +28,7 @@ set_property -dict [list \
 ] [get_bd_cells ps7]
 
 # Expose external AXI clock + GP0 + HP0 ports to our SystemVerilog top
-create_bd_port -dir I -type clk -freq_hz 20996094 axi_clk
+create_bd_port -dir I -type clk -freq_hz $clk_hz axi_clk
 connect_bd_net [get_bd_ports axi_clk] \
     [get_bd_pins ps7/M_AXI_GP0_ACLK] \
     [get_bd_pins ps7/S_AXI_HP0_ACLK]
@@ -79,6 +82,7 @@ add_files -fileset sources_1 [list \
 
 add_files -fileset constrs_1 [list $here/arty_z7_20.xdc]
 set_property top artyz7_ps_top [current_fileset]
+set_property generic [list CPU_DIV=$cpu_div CLK_HZ=$clk_hz] [current_fileset]
 set_property include_dirs [list $root $root/rtl $root/vendor/hardfloat/source $root/vendor/hardfloat/source/RISCV] [current_fileset]
 
 # 3. Synthesize, optimize (skipping BRAM power opt stall), place, route, bitstream
@@ -90,8 +94,10 @@ if {[get_property PROGRESS [get_runs synth_1]] != "100%"} {
 open_run synth_1
 
 opt_design -retarget -propconst -sweep -bufg_opt
-place_design
-route_design
+place_design -directive Explore
+phys_opt_design -directive AggressiveExplore
+route_design -directive Explore
+phys_opt_design -directive AggressiveExplore
 
 report_utilization    -file $out/utilization.rpt
 report_utilization -hierarchical -hierarchical_depth 3 -file $out/utilization_modules.rpt

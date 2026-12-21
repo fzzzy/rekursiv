@@ -504,6 +504,14 @@ fn handle_uart_line(state: &mut HostState, line: &[u8]) {
         b"F" => {
             state.send_snap();
         }
+        b"C" => {
+            uart_puts("PERF");
+            for i in 0..8 {
+                uart_puts(" ");
+                uart_put_hex(reg_read(PL_BASE + 0xF0 + 4 * i));
+            }
+            uart_puts("\n");
+        }
         b"M" if ntok >= 3 => {
             if let (Some(dx), Some(dy)) = (parse_i32(toks[1]), parse_i32(toks[2])) {
                 state.move_rel(dx, dy);

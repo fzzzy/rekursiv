@@ -9,7 +9,9 @@
 module artyz7_ps_top #(
     parameter integer PAGER_BITS   = 13,
     parameter integer CODE_WORDS   = 8192,
-    parameter integer MEMORY_WORDS = 8388608
+    parameter integer MEMORY_WORDS = 8388608,
+    parameter integer CPU_DIV      = 40,
+    parameter integer CLK_HZ       = 25_195_313
 )(
     // Zynq PS fixed I/O and DDR3 pins
     inout  wire [14:0] DDR_addr,
@@ -59,7 +61,7 @@ module artyz7_ps_top #(
         .CLKFBOUT_MULT_F (16.125),
         .CLKOUT0_DIVIDE_F(8.0),
         .CLKOUT1_DIVIDE  (40),
-        .CLKOUT2_DIVIDE  (48)
+        .CLKOUT2_DIVIDE  (CPU_DIV)
     ) mmcm (
         .CLKIN1  (clk_i),
         .CLKFBIN (clk_fb),
@@ -215,7 +217,7 @@ module artyz7_ps_top #(
         .halted_i(halted), .booted_i(booted), .service_i(service),
         .frame_visible_i(frame_visible), .fault_i(fault), .pc_i(pc),
         .build_i(build), .io_refused_i(io_refused),
-        .debug_i(debug), .host_display_o(host_rows),
+        .debug_i(debug), .perf_i(perf_rows), .host_display_o(host_rows),
 
         .store_valid_i(store_valid), .store_ready_o(store_ready), .store_op_i(store_op),
         .store_ref_i(store_ref), .store_class_i(store_class), .store_size_i(store_size),
@@ -342,7 +344,7 @@ module artyz7_ps_top #(
         .dbg_code_valid_o(), .dbg_code_data_o(), .dbg_code_type_o(), .dbg_root_o()
     );
 
-    objekt #(.PAGER_BITS(PAGER_BITS), .MEMORY_WORDS(MEMORY_WORDS), .DEBUG_PORT(0)) core (
+    objekt #(.EARLY_MEMORY(1), .PAGER_BITS(PAGER_BITS), .MEMORY_WORDS(MEMORY_WORDS), .DEBUG_PORT(0)) core (
         .clk_i(clk_cpu), .rst_i(rst_cpu), .run_i(!halted), .low_space_o(low_space),
         .gc_enable_i(gc_enable), .gc_active_i(gc_active), .gc_explicit_i(gc_explicit),
         .gc_valid_i(gc_valid), .gc_ready_o(gc_ready), .gc_operation_i(gc_operation),
@@ -463,7 +465,7 @@ module artyz7_ps_top #(
     );
     assign frame_cursor = cursor_visible && cursor_inside && (cursor_rgb == 24'h000000);
 
-    workstation #(.CLK_HZ(20_996_094)) station (
+    workstation #(.CLK_HZ(CLK_HZ)) station (
         .clk_i(clk_cpu), .rst_i(rst_cpu),
         .valid_i(io_valid && io_ready && io_station), .write_i(io_write),
         .address_i(io_address[11:0]), .data_i(io_data),
@@ -513,7 +515,7 @@ module artyz7_ps_top #(
         end
     end
 
-    perf_counters counters (
+    perf_counters #(.CLK_HZ(CLK_HZ)) counters (
         .clk_i(clk_cpu), .rst_i(rst_cpu),
         .retire_i(retired && !gc_active), .dispatch_i(dispatched),
         .command_i(cmd_valid && cmd_ready), .collecting_i(gc_active),

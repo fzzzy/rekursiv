@@ -335,6 +335,11 @@ def parse_line(line: str) -> tuple[str, dict[str, Any]]:
             raise ValueError("status: takes no arguments")
         return ("status", {})
 
+    if verb == "perf":
+        if toks:
+            raise ValueError("perf: takes no arguments")
+        return ("perf", {})
+
     if verb == "snap":
         if len(toks) > 1:
             raise ValueError("snap: expected optional PATH")
@@ -635,6 +640,9 @@ def execute_local(script: str, device: str) -> tuple[bool, list[str], list[bytes
                 elif op == "status":
                     st = link.send("S")
                     replies.append(f"line {lineno}: ok {st}")
+                elif op == "perf":
+                    pf = link.send("C")
+                    replies.append(f"line {lineno}: ok {pf}")
                 elif op == "snap":
                     png = link.snap_png()
                     if args["path"]:
