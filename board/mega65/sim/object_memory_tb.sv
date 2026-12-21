@@ -32,9 +32,21 @@ module object_memory_tb #(parameter bit FAST_HITS = 0, WORD_CACHE = 0, OPEN_ROW 
 
     logic [39:0] reference [logic [23:0]];
     int recent_hits = 0;
-    int errors = 0, reads = 0, writes = 0, fast_reads = 0;
+    int errors = 0, reads = 0, writes = 0;
     longint cycle = 0;
     always @(posedge clk) cycle <= cycle + 1;
+    // Response stalls can make even a hit look slow. Count hits from
+    // chip traffic, and independently check the stalled response.
+    logic holding = 0;
+    logic [39:0] held_data;
+    logic held_error;
+    always @(posedge clk) begin
+        if (holding && (!rsp_valid || rsp_error !== held_error || (!write && rdata !== held_data)))
+            $fatal(1, "memory response changed during a stall");
+        holding <= rsp_valid && !rsp_ready;
+        held_data <= rdata;
+        held_error <= rsp_error;
+    end
     string trace_file;
     initial begin
         if ($test$plusargs("trace=")) #4_000_000_000;
@@ -46,12 +58,10 @@ module object_memory_tb #(parameter bit FAST_HITS = 0, WORD_CACHE = 0, OPEN_ROW 
     // Signals change at falling edges and are read there, so a handshake
     // seen high at a falling edge completes at the rising edge that follows.
     task automatic access(input logic w, input logic [23:0] at, input logic [39:0] data);
-        longint start;
         @(negedge clk);
         valid = 1; write = w; addr = at; wdata = data;
         #1; // Allow ready to reflect the new write and queue state.
         while (!ready) @(negedge clk);
-        start = cycle;
         if (!w && dut.recent_hit) recent_hits++;
         @(negedge clk);
         valid = 0;
@@ -63,7 +73,6 @@ module object_memory_tb #(parameter bit FAST_HITS = 0, WORD_CACHE = 0, OPEN_ROW 
         if (w) begin reference[at] = data; writes++; end
         else begin
             reads++;
-            if (cycle - start <= 3) fast_reads++;
             if (reference.exists(at) && rdata !== reference[at]) begin
                 errors++;
                 if (errors < 10) $display("read %h = %h, expected %h", at, rdata, reference[at]);
@@ -112,7 +121,7 @@ module object_memory_tb #(parameter bit FAST_HITS = 0, WORD_CACHE = 0, OPEN_ROW 
             for (int i = 0; i < 64; i++) access(0, 24'h200000 + 24'(i), 0);
             foreach (reference[at]) access(0, at, 0);
             $display("%0d writes, %0d reads (%0d answered from the cache), %0d errors, violations %0d",
-                     writes, reads, fast_reads, errors, chip.errors);
+                     writes, reads, stats.reads - stats.physical, errors, chip.errors);
             if (errors != 0 || chip.errors != 0) $fatal(1, "memory check failed");
             $finish;
         end
