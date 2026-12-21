@@ -1,6 +1,6 @@
 //! Run identical microcode on the interpreter and on RTL in lockstep with the model.
 use eyre::Result;
-use rekursiv_model::processor::Processor;
+use rekursiv_model::processor::{Processor, NAM_WORDS, STACK_WORDS};
 use rekursiv_sim::{processor::assembly_image, runtime, Harness, Timing};
 
 fn compare(source: &str) -> Result<Processor> {
@@ -21,9 +21,9 @@ fn compare(source: &str) -> Result<Processor> {
         pc: entry,
         ..Default::default()
     };
-    h.run_processor(&image, &mut oracle, 100_000)?;
+    h.run_processor(&image, &mut oracle, 1_000_000)?;
     let mut m = rekursiv_emulator::Machine::new(image, entry, 16, 512)?;
-    m.run_steps(100_000)?;
+    m.run_steps(1_000_000)?;
     assert!(m.cpu.halted);
     assert_eq!(m.cpu, oracle);
     Ok(oracle)
@@ -59,12 +59,13 @@ fn runtime_load_rejects_fetch_and_overflow() -> Result<()> {
         let src = format!(".entry start\nstart: wrnam, apc=Increment, fetch={collision}\nhalt");
         assert!(assembly_image(&src).is_err());
     }
-    let (image, entry) =
-        assembly_image(".entry start\nstart: d=256, apc=Bus\nd=3, wrnam, apc=Increment\nhalt")?;
+    let (image, entry) = assembly_image(
+        ".entry start\nstart: d=NAM_WORDS, apc=Bus\nd=3, wrnam, apc=Increment\nhalt",
+    )?;
     let mut m = rekursiv_emulator::Machine::new(image, entry, 16, 512)?;
     assert!(m.run_steps(8).is_err());
     assert_eq!(m.fault.unwrap().code, 5);
-    assert_eq!(m.cpu.apc, 256);
+    assert_eq!(m.cpu.apc, NAM_WORDS as u32);
     assert!(m.cpu.nam_writes.is_none());
     Ok(())
 }
@@ -111,4 +112,42 @@ fn reject_undocumented_selector_combinations() {
         let src = format!(".entry start\nstart: {fields}\nhalt");
         assert!(assembly_image(&src).is_err(), "{fields}");
     }
+}
+
+#[test]
+fn last_resident_words_survive_collection_and_runtime_load() -> Result<()> {
+    let cpu = compare(
+        "
+.entry start
+.nam NAM_WORDS-1, 7, 123
+.map 7, next
+start:
+    d=STACK_WORDS-1, sp=Bus, esp=Sp, csp=Bus
+    d=0xabcdef, cstk=Bus
+    d=0xa000000064, page=Allocate, size=1, scan=0
+    d=Object, estk=Bus
+    d=0, esp=Bus, csp=Bus
+    d=0, estk=Bus, cstk=Bus
+    d=0xa000000064, page=Allocate, size=1, scan=0
+    gc=Collect
+    d=STACK_WORDS-1, esp=Bus, csp=Bus
+    estk=Read, cstk=Read
+    d=Estk, page=Fetch
+    d=NAM_WORDS-1, apc=Bus
+    fetch=Nam
+    fetch=Map
+    seq=Dispatch
+next:
+    d=Namarg, r=Bus, rb=3, ldrb
+    d=0x1c0000011, wrnam, apc=Increment
+    d=NAM_WORDS-1, apc=Bus
+    fetch=Nam
+    d=Namarg, r=Bus, rb=4, ldrb
+    halt",
+    )?;
+    assert_eq!(cpu.sp as usize, STACK_WORDS - 1);
+    assert_eq!(cpu.cstkr, 0xabcdef);
+    assert_eq!(cpu.estkr, cpu.estk[STACK_WORDS - 1]);
+    assert_eq!(&cpu.rf[3..=4], &[123, 17]);
+    Ok(())
 }

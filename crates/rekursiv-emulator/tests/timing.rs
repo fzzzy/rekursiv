@@ -238,7 +238,7 @@ fn asynchronous_fault_timing_matches_across_batches() -> Result<()> {
         let source = format!(
             "d=0xa000000064, page=Allocate, size=2, scan=0\n\
             idx={index}, prepare\nmem=Read, prepared, launch\n\
-            d=7, r=Bus, rb=7, ldrb\nd=32, esp=Bus\nhalt"
+            d=7, r=Bus, rb=7, ldrb\nd=STACK_WORDS, esp=Bus\nhalt"
         );
         let mut expected = None;
         for budget in [1, 100] {

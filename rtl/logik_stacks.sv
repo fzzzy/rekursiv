@@ -13,9 +13,10 @@
 // and counters; they cannot hold object references. Segmented paging is future
 // work, not a hidden truncation or wraparound behavior in this implementation.
 module logik_stacks #(
-    parameter integer STACK_WORDS = 32
+    parameter integer STACK_WORDS = 32,
+    parameter bit ASYNC_DEBUG = 0
 ) (
-    input logic clk_i, rst_i, retire_i,
+    input logic clk_i, rst_i, retire_i, root_select_i,
     input logic [1:0] sp_operation_i, esp_operation_i, csp_operation_i,
     input logic [2:0] evaluation_operation_i,
     input logic [3:0] control_operation_i,
@@ -37,11 +38,15 @@ module logik_stacks #(
     `include "rekursiv_control.svh"
     localparam integer ADDRESS_BITS = $clog2(STACK_WORDS);
 
-    object_word_t evaluation [0:STACK_WORDS-1];
-    stack_address_t control [0:STACK_WORDS-1];
+    /* verilator lint_off UNUSEDPARAM */
+    localparam RAM_STYLE = STACK_WORDS > 32 ? "block" : "distributed";
+    /* verilator lint_on UNUSEDPARAM */
+    (* ram_style = RAM_STYLE *) object_word_t evaluation [0:STACK_WORDS-1];
+    (* ram_style = RAM_STYLE *) stack_address_t control [0:STACK_WORDS-1];
     stack_address_t sp, esp, csp, ap;
     object_word_t estkr, evaluation_write;
     stack_address_t cstkr, control_write;
+    logic [STACK_WORDS-1:0] eval_valid, ctrl_valid;
     logic [24:0] next_sp, next_esp, next_csp;
 
     // Calculate with an extra bit, then validate before narrowing. Decrementing
@@ -114,10 +119,8 @@ module logik_stacks #(
             ap <= '0;
             estkr <= '0;
             cstkr <= '0;
-            for (int index = 0; index < STACK_WORDS; index++) begin
-                evaluation[index] <= '0;
-                control[index] <= '0;
-            end
+            eval_valid <= '0;
+            ctrl_valid <= '0;
         end else if (retire_i) begin
             sp <= next_sp[23:0];
             esp <= next_esp[23:0];
@@ -128,30 +131,53 @@ module logik_stacks #(
             // change prepares the *next* access. Every write refreshes the cache,
             // including argument stores away from the current logical top.
             if (evaluation_operation_i == ESTK_READ) begin
-                estkr <= evaluation[esp[ADDRESS_BITS-1:0]];
+                estkr <= eval_valid[esp[ADDRESS_BITS-1:0]] ? evaluation[esp[ADDRESS_BITS-1:0]] : '0;
             end else if (evaluation_operation_i != ESTK_HOLD) begin
                 evaluation[esp[ADDRESS_BITS-1:0]] <= evaluation_write;
+                eval_valid[esp[ADDRESS_BITS-1:0]] <= 1;
                 estkr <= evaluation_write;
             end
             if (control_operation_i == CSTK_READ) begin
-                cstkr <= control[csp[ADDRESS_BITS-1:0]];
+                cstkr <= ctrl_valid[csp[ADDRESS_BITS-1:0]] ? control[csp[ADDRESS_BITS-1:0]] : '0;
             end else if (control_operation_i != CSTK_HOLD) begin
                 control[csp[ADDRESS_BITS-1:0]] <= control_write;
+                ctrl_valid[csp[ADDRESS_BITS-1:0]] <= 1;
                 cstkr <= control_write;
             end
         end
     end
 
-    assign root_o={16'b0,root_address_i}<STACK_WORDS && {8'b0,root_address_i}<=sp ?
-        evaluation[root_address_i[ADDRESS_BITS-1:0]] : 40'b0;
+    // The monitor holds each address for two clocks. Borrow its port
+    // during recovery, when the collector presents an address in EXECUTE
+    // and consumes the registered root in ISSUE, as for code literals.
+    wire [15:0] inspect = root_select_i ? root_address_i : debug_address_i;
+    wire [ADDRESS_BITS-1:0] slot = inspect[ADDRESS_BITS-1:0];
+    object_word_t inspected;
+    /* verilator lint_off UNUSEDSIGNAL */
+    stack_address_t inspected_control;
+    logic eval_present, ctrl_present;
+    /* verilator lint_on UNUSEDSIGNAL */
+    always_ff @(posedge clk_i) begin
+        inspected <= evaluation[slot];
+        inspected_control <= control[debug_address_i[ADDRESS_BITS-1:0]];
+        eval_present <= {16'b0,inspect} < STACK_WORDS && eval_valid[slot];
+        ctrl_present <= {16'b0,debug_address_i} < STACK_WORDS &&
+                        ctrl_valid[debug_address_i[ADDRESS_BITS-1:0]];
+    end
+    assign root_o = eval_present && {8'b0,root_address_i} <= sp ? inspected : 40'b0;
+    if (ASYNC_DEBUG) begin : simulation
+        // Lockstep inspects every slot between edges without advancing time.
+        wire [ADDRESS_BITS-1:0] j = debug_address_i[ADDRESS_BITS-1:0];
+        assign debug_evaluation_o = {16'b0,debug_address_i}<STACK_WORDS && eval_valid[j] ? evaluation[j] : '0;
+        assign debug_control_o = {16'b0,debug_address_i}<STACK_WORDS && ctrl_valid[j] ? control[j] : '0;
+    end else begin : monitor
+        assign debug_evaluation_o = !root_select_i && eval_present ? inspected : '0;
+        assign debug_control_o = ctrl_present ? inspected_control : '0;
+    end
     assign sp_o = sp;
     assign esp_o = esp;
     assign csp_o = csp;
     assign ap_o = ap;
     assign estkr_o = estkr;
     assign cstkr_o = cstkr;
-    assign debug_evaluation_o = {16'b0, debug_address_i} < STACK_WORDS ?
-        evaluation[debug_address_i[ADDRESS_BITS-1:0]] : 40'b0;
-    assign debug_control_o = {16'b0, debug_address_i} < STACK_WORDS ?
-        control[debug_address_i[ADDRESS_BITS-1:0]] : 24'b0;
 endmodule

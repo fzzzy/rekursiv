@@ -34,6 +34,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         &[
             ("CODE_WORDS", code_words as i64),
             ("STACK_WORDS", STACK_WORDS as i64),
+            ("NAM_WORDS", rekursiv_model::processor::NAM_WORDS as i64),
             ("PAGER_ENTRIES", pager_entries as i64),
             ("ROOT_COUNT", root_count as i64),
         ],

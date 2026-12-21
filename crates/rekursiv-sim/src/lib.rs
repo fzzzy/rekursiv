@@ -31,7 +31,10 @@ pub fn runtime() -> Result<VerilatorRuntime> {
 pub fn runtime_with_memory(memory_words: usize) -> Result<VerilatorRuntime> {
     ensure!((2..=1 << 24).contains(&memory_words) && memory_words.is_multiple_of(2));
     let root = Utf8Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let directory = root.join(format!("artifacts/marlin/memory-{memory_words}"));
+    use rekursiv_model::processor::{NAM_WORDS, STACK_WORDS};
+    let directory = root.join(format!(
+        "artifacts/marlin/memory-{memory_words}-nam-{NAM_WORDS}-stack-{STACK_WORDS}"
+    ));
     let configuration = directory.join("memory_config.sv");
     {
         // Several tests can ask for the same profile concurrently. Do not let
@@ -39,7 +42,7 @@ pub fn runtime_with_memory(memory_words: usize) -> Result<VerilatorRuntime> {
         static CONFIG_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
         let _guard = CONFIG_LOCK.lock().unwrap();
         std::fs::create_dir_all(&directory)?;
-        let text = format!("`define REKURSIV_SIM_MEMORY_WORDS {memory_words}\n");
+        let text = format!("`define REKURSIV_SIM_MEMORY_WORDS {memory_words}\n`define REKURSIV_SIM_NAM_WORDS {NAM_WORDS}\n`define REKURSIV_SIM_STACK_WORDS {STACK_WORDS}\n");
         if std::fs::read_to_string(&configuration).ok().as_ref() != Some(&text) {
             std::fs::write(&configuration, text)?;
         }

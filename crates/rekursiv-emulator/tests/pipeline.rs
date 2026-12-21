@@ -199,7 +199,7 @@ fn local_fault_drains_the_launched_access_and_preserves_error_priority() -> Resu
             d=73, mem=Write\n\
             idx={index}, prepare\n\
             mem=Read, prepared, launch\n\
-            d=32, esp=Bus\n\
+            d=STACK_WORDS, esp=Bus\n\
             halt"
         );
         let mut m = boot::microcode_with_pager(&source, 512, 16)?.machine;

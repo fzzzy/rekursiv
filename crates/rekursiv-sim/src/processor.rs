@@ -26,7 +26,9 @@ impl Harness<'_> {
         for address in 0..STACK_WORDS {
             self.rtl.cpu_dbg_addr_i = address as u16;
             self.rtl.eval();
-            words.push(Word::from_bits(self.rtl.cpu_dbg_root_o)?);
+            if address < 32 {
+                words.push(Word::from_bits(self.rtl.cpu_dbg_root_o)?);
+            }
             if address <= self.rtl.cpu_sp_o as usize {
                 words.push(Word::from_bits(self.rtl.cpu_dbg_estk_o)?);
             }
@@ -234,7 +236,7 @@ impl Harness<'_> {
                 self.rtl.cpu_dbg_estk_o == p.estk[j] && self.rtl.cpu_dbg_cstk_o == p.cstk[j],
                 "stack slot {j} mismatch"
             );
-            if let Some(roots) = p.roots {
+            if let Some(roots) = p.roots.as_ref().filter(|roots| j < roots.len()) {
                 ensure!(
                     self.rtl.cpu_dbg_root_o == roots[j].bits(),
                     "explicit root {j} mismatch"
@@ -678,6 +680,7 @@ pub fn assembly_image(source: &str) -> Result<(Image, u16)> {
         &[
             ("CODE_WORDS", CODE_WORDS as i64),
             ("STACK_WORDS", STACK_WORDS as i64),
+            ("NAM_WORDS", rekursiv_model::processor::NAM_WORDS as i64),
             ("PAGER_ENTRIES", crate::PAGER_ENTRIES as i64),
             (
                 "ROOT_COUNT",

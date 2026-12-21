@@ -17,6 +17,7 @@ module rekursiv_system #(
     parameter integer CLK_HZ = 25_200_000,
     parameter integer PAGER_BITS = 15,
     parameter integer MEMORY_WORDS = 8388608,
+    parameter integer NAM_WORDS = 256, STACK_WORDS = 32,
     parameter integer CODE_WORDS = 8192,
     parameter FIRMWARE = "loader.mem"
 )(
@@ -144,7 +145,7 @@ module rekursiv_system #(
     logic [23:0] store_size, store_offset, store_rsp_size;
 
     /* verilator lint_off PINCONNECTEMPTY */
-    logik #(.CODE_WORDS(CODE_WORDS)) processor (
+    logik #(.CODE_WORDS(CODE_WORDS), .NAM_WORDS(NAM_WORDS), .STACK_WORDS(STACK_WORDS)) processor (
         .clk_i, .rst_i,
         .boot_valid_i(boot_valid && !record_service), .boot_ready_o(logik_boot_ready),
         .boot_space_i(record[57:56]), .boot_addr_i(record[47:32]),

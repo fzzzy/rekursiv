@@ -23,7 +23,7 @@
 // The top-level port interface remains scalar for Marlin and FPGA integration.
 module logik #(
     parameter integer CODE_WORDS=256, parameter integer STACK_WORDS=32,
-    parameter integer NAM_WORDS=256
+    parameter integer NAM_WORDS=256, parameter bit ASYNC_DEBUG=0
 )(
     input logic clk_i, input logic rst_i,
     input logic boot_valid_i, output logic boot_ready_o,
@@ -243,7 +243,8 @@ module logik #(
         .debug_literal_o(dbg_code_data_o), .debug_type_o(dbg_code_type_o)
     );
 
-    logik_stacks #(.STACK_WORDS(STACK_WORDS)) stacks (
+    logik_stacks #(.STACK_WORDS(STACK_WORDS), .ASYNC_DEBUG(ASYNC_DEBUG)) stacks (
+        .root_select_i(gc_active_o),
         .clk_i(clk_i), .rst_i(rst_i), .retire_i(retire && !gc_active_o && !bad_index),
         .root_address_i(stack_root_address),.root_o(stack_root),
         .sp_operation_i(instruction.sp), .esp_operation_i(instruction.esp),

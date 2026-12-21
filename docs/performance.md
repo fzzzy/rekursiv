@@ -132,3 +132,24 @@ runs (1.46 words per run, maximum 13). Allowing open rows increased
 total simulation cycles from 68,039,543 to 68,121,657, or 5.577 to
 5.584 per request including driver gaps. Closing rows for intervening
 writes costs more than the saved activations. Leave this experiment off.
+
+## Resident memories
+
+Set REKURSIV_NAM_WORDS and REKURSIV_STACK_WORDS for the entire build,
+including boot file generation. The control store remains 8,192 words.
+Defaults are 256 and 32. Powers of two through 4,096 and 1,024 are
+supported independently. Keep both settings identical on the loading
+and execution sides because stack depth changes the collector program.
+
+```sh
+export REKURSIV_NAM_WORDS=1024 REKURSIV_STACK_WORDS=64
+cargo test --locked --profile quick -p rekursiv-emulator --test reconstruction
+board/mega65/build.sh
+```
+
+The lockstep test boots the last NAM word, collects with a live reference
+in the last evaluation slot, reloads the 24-bit control value, then
+overwrites and fetches the last NAM word. Tested configurations include
+256/32, 1024/64, 2048/32 and 4096/128. The simulation wrapper requests
+combinational debug reads so it can inspect all stack slots between
+edges. The board uses a registered monitor port shared with root reads.

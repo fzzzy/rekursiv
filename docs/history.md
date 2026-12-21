@@ -48,3 +48,13 @@ separate mechanism, exercised by the [board simulation](mega65.md).
 For a correction, give the edition and page or describe the observed board,
 then suggest a small program that would distinguish the interpretations.
 Missing evidence in this comparison is an invitation to investigate.
+
+### Configurable LOGIK memories
+
+The resident stack capacities and NAM depth are reconstruction settings.
+The larger builds use the same addressing rules, SP-inclusive root scan
+and 40-bit evaluation values. The 24-bit control entries follow the
+operations on p. 153 despite the wider label in Fig. 1. Increasing the
+resident capacity does not implement segmented stack paging. NAM holds
+raw operations, never the only copy of a live object reference. See the
+[configuration checks](performance.md#resident-memories).

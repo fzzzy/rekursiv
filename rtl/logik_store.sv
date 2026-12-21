@@ -54,9 +54,12 @@ module logik_store #(
     localparam integer NAM_BITS = $clog2(NAM_WORDS);
     logic [255:0] control_store [0:CODE_WORDS-1];
     logic [7:0] lanes_written [0:CODE_WORDS-1];
-    object_word_t nam [0:NAM_WORDS-1];
+    /* verilator lint_off UNUSEDPARAM */
+    localparam NAM_STYLE = NAM_WORDS > 256 ? "block" : "distributed";
+    /* verilator lint_on UNUSEDPARAM */
+    (* ram_style = NAM_STYLE *) object_word_t nam [0:NAM_WORDS-1];
     micro_address_t opcode_map [0:1023];
-    logic [2*NAM_WORDS-1:0] nam_valid;
+    logic [1:0] nam_valid [0:NAM_WORDS-1];
     logic [1023:0] map_valid;
     stack_address_t apc;
     logic [24:0] next_apc;
@@ -81,6 +84,19 @@ module logik_store #(
             nam[nam_address][31:0] <= load_nam ? bus_i[31:0] : boot_data_i;
         if (load_nam || (boot_nam && boot_lane_i[0]))
             nam[nam_address][39:32] <= load_nam ? bus_i[39:32] : boot_data_i[7:0];
+    end
+
+    // Invalidate both lanes alongside the control-store sweep. Supported
+    // profiles have no more NAM words than control words.
+    initial if (NAM_WORDS > CODE_WORDS) $error("NAM exceeds reset sweep");
+    logic [CODE_BITS-1:0] clear_index;
+    always_ff @(posedge clk_i) begin
+        if (clearing_o)
+            nam_valid[NAM_BITS'(clear_index)] <= 2'b00;
+        else if (load_nam)
+            nam_valid[nam_address] <= 2'b11;
+        else if (boot_nam)
+            nam_valid[nam_address][boot_lane_i[0]] <= 1'b1;
     end
 
     // Port A: fetch.
@@ -114,7 +130,6 @@ module logik_store #(
     wire port_b_valid = port_b_in_range && &port_b_lanes && !clearing_o;
 
     // Lane-valid bits: one write port shared by the reset sweep and programming.
-    logic [CODE_BITS-1:0] clear_index;
     always_ff @(posedge clk_i) begin
         if (rst_i) begin
             clearing_o <= 1'b1;
@@ -149,14 +164,13 @@ module logik_store #(
         if (wrnam_i && {8'b0, apc} >= NAM_WORDS) fetch_fault_o = 1'b1;
         if (fetch_nam_i) begin
             if ({8'b0, apc} >= NAM_WORDS) fetch_fault_o = 1'b1;
-            else if (nam_valid[apc[NAM_BITS-1:0]*2 +: 2] != 2'b11) fetch_fault_o = 1'b1;
+            else if (nam_valid[apc[NAM_BITS-1:0]] != 2'b11) fetch_fault_o = 1'b1;
         end
         if (fetch_map_i && !map_valid[opcode]) fetch_fault_o = 1'b1;
     end
 
     always_ff @(posedge clk_i) begin
         if (rst_i) begin
-            nam_valid <= '0;
             map_valid <= '0; roots_valid<='0;
             apc <= '0;
             opcode <= '0;
@@ -172,7 +186,7 @@ module logik_store #(
                 if (write_control) begin
                     // Written through port B above.
                 end else if (write_nam) begin
-                    nam_valid[boot_address_i[NAM_BITS-1:0]*2 + {31'b0, boot_lane_i[0]}] <= 1'b1;
+                    // Separate port below.
                 end else if(write_root) begin
                     if(boot_lane_i==0) extra_roots[boot_address_i[4:0]][31:0]<=boot_data_i;
                     else extra_roots[boot_address_i[4:0]][39:32]<=boot_data_i[7:0];
@@ -191,9 +205,6 @@ module logik_store #(
                     roots_valid[runtime_root_address_i*2 +: 2] <= 2'b11;
                 end
                 apc <= next_apc[23:0];
-                if (wrnam_i) begin
-                    nam_valid[apc[NAM_BITS-1:0]*2 +: 2] <= 2'b11;
-                end
                 if (take_operand_i) buffered_valid <= 0;
                 if (fetch_nam_i) begin
                     // The RAM output holds the newest operand. Keep the

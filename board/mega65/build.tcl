@@ -18,7 +18,15 @@ read_xdc $here/mega65r6.xdc
 set fast 0
 if {[info exists ::env(FAST_CORE)]} { set fast $::env(FAST_CORE) }
 if {$fast ni {0 1}} { error "FAST_CORE must be 0 or 1" }
-synth_design -top mega65_top -part $part -generic FAST_CORE=$fast \
+set parameters [list FAST_CORE=$fast]
+foreach {name allowed} {NAM_WORDS {256 512 1024 2048 4096} STACK_WORDS {32 64 128 256 512 1024}} {
+    if {[info exists ::env(REKURSIV_$name)]} {
+        set size $::env(REKURSIV_$name)
+        if {$size ni $allowed} { error "unsupported $name" }
+        lappend parameters $name=$size
+    }
+}
+synth_design -top mega65_top -part $part -generic $parameters \
     -include_dirs [list $root $root/rtl $root/vendor/hardfloat/source $root/vendor/hardfloat/source/RISCV]
 # Vivado 2026.1 can stall on the block RAM power optimization pass.
 # Select the logic and clock buffer optimizations explicitly to skip it.

@@ -415,7 +415,7 @@ fn invalid_local_effect_cannot_issue_object_write_and_bounds_do_not_wrap() -> Re
         },
         Instruction {
             sp: Pointer::Bus,
-            ..lit(32)
+            ..lit(rekursiv_model::processor::STACK_WORDS as u64)
         },
         Instruction {
             seq: Seq::Relative,

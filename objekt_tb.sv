@@ -14,6 +14,12 @@
 `ifndef REKURSIV_SIM_MEMORY_WORDS
 `define REKURSIV_SIM_MEMORY_WORDS 512
 `endif
+`ifndef REKURSIV_SIM_NAM_WORDS
+`define REKURSIV_SIM_NAM_WORDS 256
+`endif
+`ifndef REKURSIV_SIM_STACK_WORDS
+`define REKURSIV_SIM_STACK_WORDS 32
+`endif
 module objekt_tb(
     input wire clk_i, input wire rst_i, input wire run_i,
     input wire cmd_valid_i, output wire cmd_ready_o,
@@ -129,7 +135,8 @@ module objekt_tb(
 wire gc_valid, gc_ready, gc_response, gc_response_ready, gc_committed, gc_explicit, low_space;
 wire [3:0] gc_operation, gc_status;
 wire [39:0] gc_data, gc_root, gc_result;
-logik #(.CODE_WORDS(8192)) processor(
+logik #(.CODE_WORDS(8192), .NAM_WORDS(`REKURSIV_SIM_NAM_WORDS),
+        .STACK_WORDS(`REKURSIV_SIM_STACK_WORDS), .ASYNC_DEBUG(1)) processor(
     .io_valid_o(io_valid_o), .io_ready_i(io_ready_i), .io_write_o(io_write_o),
     .io_address_o(io_address_o), .io_data_o(io_data_o), .io_response_i(io_response_i),
     .io_response_ready_o(io_response_ready_o), .io_error_i(io_error_i), .io_result_i(io_result_i),
