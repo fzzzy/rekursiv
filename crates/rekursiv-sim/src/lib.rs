@@ -29,12 +29,17 @@ pub fn runtime() -> Result<VerilatorRuntime> {
 /// own compilation cache, so small adversarial tests can run alongside image
 /// tests without changing global files or rebuilding each other's machine.
 pub fn runtime_with_memory(memory_words: usize) -> Result<VerilatorRuntime> {
-    ensure!((2..=1 << 24).contains(&memory_words) && memory_words.is_multiple_of(2));
-    let root = Utf8Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    use rekursiv_model::processor::{NAM_WORDS, STACK_WORDS};
     let profile = std::env::var("REKURSIV_MEMORY_PROFILE")
         .unwrap_or_else(|_| "0".into())
         .parse::<u8>()?;
+    runtime_with_profile(memory_words, profile)
+}
+
+/// Select the OBJEKT RTL explicitly for side-by-side calibration.
+pub fn runtime_with_profile(memory_words: usize, profile: u8) -> Result<VerilatorRuntime> {
+    ensure!((2..=1 << 24).contains(&memory_words) && memory_words.is_multiple_of(2));
+    let root = Utf8Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    use rekursiv_model::processor::{NAM_WORDS, STACK_WORDS};
     ensure!(
         matches!(profile, 0 | 1 | 4 | 5),
         "board caches require the object memory simulation"

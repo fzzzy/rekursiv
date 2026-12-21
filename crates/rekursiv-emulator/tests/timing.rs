@@ -50,7 +50,11 @@ fn native_with(
 }
 
 fn rtl_cycles(m: &Machine, config: Config) -> Result<u64> {
-    let runtime = rekursiv_sim::runtime()?;
+    profile_cycles(m, config, 0)
+}
+
+fn profile_cycles(m: &Machine, config: Config, profile: u8) -> Result<u64> {
+    let runtime = rekursiv_sim::runtime_with_profile(512, profile)?;
     let mut h = Harness::new(&runtime, transport(config.ram), None)?;
     h.store_timing = transport(config.backing);
     h.device.timing = transport(config.device);
@@ -258,6 +262,37 @@ fn asynchronous_fault_timing_matches_across_batches() -> Result<()> {
             } else {
                 expected = Some(result);
             }
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn resident_profiles_match_rtl_on_dependent_commands() -> Result<()> {
+    use rekursiv_emulator::timing::MemoryProfile::*;
+    // A write invalidates the cached page. The launched read can
+    // complete as the next Fetch is accepted, even with RAM stalls.
+    let source = "d=0xa000000064, page=Allocate, size=3, scan=0
+        d=0x8000000001, page=Fetch
+        d=0x8000000001, page=Fetch
+        idx=Two
+        d=72, mem=Write
+        idx=Two, prepare
+        mem=Read, prepared, launch
+        d=0x8000000001, page=Fetch
+        d=0x8000000001, page=Fetch
+        mem=Read
+        halt";
+    for (profile, mode, hits) in [(1, Early, 3), (4, Pages, 2), (5, Join, 1)] {
+        for config in [Config::SRAM, Config::DRAM] {
+            let mut m = boot::microcode_with_pager(source, 512, 16)?.machine;
+            m.enable_memory_estimate(config, mode)?;
+            m.run_steps(1000)?;
+            assert!(m.cpu.halted);
+            let measured = profile_cycles(&m, config, profile)?;
+            let estimate = m.cycle_estimate().unwrap();
+            assert_eq!(estimate.work().memory_hits, hits, "{mode:?}");
+            assert_eq!(estimate.cycles().total(), measured, "{mode:?} {config:?}");
         }
     }
     Ok(())

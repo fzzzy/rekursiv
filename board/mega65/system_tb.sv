@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH SHL-2.1
 // Runs rekursiv_system from the simulated SD card and prints its debug display.
 // Built and run by sim.sh.
-module system_tb #(parameter integer PAGER_BITS = 10, CLK_HZ = 25_200_000, NAM_WORDS = 256, STACK_WORDS = 32);
+module system_tb #(parameter integer MEMORY_PROFILE = 0, PAGER_BITS = 10, CLK_HZ = 25_200_000, NAM_WORDS = 256, STACK_WORDS = 32);
     logic clk = 0, rst = 1;
     integer cycles;
     always #5 clk = ~clk;
@@ -18,7 +18,7 @@ module system_tb #(parameter integer PAGER_BITS = 10, CLK_HZ = 25_200_000, NAM_W
         .clk_i(~clk), .cke_i(m_cke), .cs_n_i(m_cs_n), .ras_n_i(m_ras_n), .cas_n_i(m_cas_n),
         .we_n_i(m_we_n), .ba_i(m_ba), .a_i(m_a), .dq_i(m_dq_out), .dq_driven_i(m_dq_oe), .dq_o(m_dq_in));
     logic [31:0] disk [8];
-    rekursiv_system #(.NAM_WORDS(NAM_WORDS), .STACK_WORDS(STACK_WORDS), .CLK_HZ(CLK_HZ), .PAGER_BITS(PAGER_BITS), .FIRMWARE("build/sim/loader.mem")) machine (
+    rekursiv_system #(.MEMORY_PROFILE(MEMORY_PROFILE), .NAM_WORDS(NAM_WORDS), .STACK_WORDS(STACK_WORDS), .CLK_HZ(CLK_HZ), .PAGER_BITS(PAGER_BITS), .FIRMWARE("build/sim/loader.mem")) machine (
         .clk_i(clk), .rst_i(rst),
         .sd_clk_o(sd_clk), .sd_cs_n_o(sd_cs_n), .sd_mosi_o(sd_mosi), .sd_miso_i(sd_miso),
         .disk_display_o(disk), .debug_o(debug), .booted_o(booted),
