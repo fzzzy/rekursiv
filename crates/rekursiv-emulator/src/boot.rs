@@ -152,7 +152,11 @@ fn load_smalltalk(
     };
     for service in [
         Service::Install(entry),
-        Service::ReserveIdentities(converted.next_identity),
+        Service::ReserveIdentities(allocation_start(
+            converted.next_identity,
+            pager_entries,
+            machine.objekt.store.records.keys().copied(),
+        )),
         Service::CompactClass {
             code: 2,
             class: layout::reference(12)?,
@@ -225,4 +229,35 @@ fn configure_saved_display(
     }
     *words = resized;
     Ok(())
+}
+
+/// Prefer the longest unused run in the next pager revolution. Count every
+/// imported object, including those still on disk. A full table keeps the
+/// original cursor and delegates replacement to OBJEKT as usual.
+fn allocation_start(minimum: u64, entries: usize, imported: impl Iterator<Item = u64>) -> u64 {
+    let mask = entries - 1;
+    let mut used = vec![false; entries];
+    for id in imported {
+        used[id.wrapping_sub(minimum) as usize & mask] = true;
+    }
+    let (mut best, mut length, mut run) = (0, 0, 0);
+    for (index, taken) in used.into_iter().enumerate() {
+        run = if taken { 0 } else { run + 1 };
+        if run > length {
+            best = index + 1 - run;
+            length = run;
+        }
+    }
+    minimum + best as u64
+}
+
+#[test]
+fn cursor_avoids_imported_slots_without_changing_guest_codes() {
+    let start = |n, ids: &[u64]| allocation_start(target::NEXT_IDENTITY, n, ids.iter().copied());
+    assert_eq!(start(2, &[1, 2]), 32768);
+    assert_eq!(start(16, &[1, 2, 16, 31]), 32771);
+    assert_eq!(start(8, &[2, 5]), 32768);
+    assert_eq!(start(32768, &[1, 19367]), 32770);
+    assert_eq!(start(65536, &[1, 19367]), 32768);
+    assert!(target::source_oop(rekursiv_asm::Word::reference(32768, true).unwrap()).is_err());
 }

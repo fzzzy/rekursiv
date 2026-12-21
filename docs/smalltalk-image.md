@@ -98,8 +98,9 @@ identities. The [runtime identity tests](smalltalk-execution.md#identity-and-pro
 all 37 hardware identity bits without truncation.
 
 The output reserves the original 15-bit identity namespace and requires `next_identity = 32768`. The
-halted loader establishes this floor with `Service::ReserveIdentities(32768)` before guest
-allocation. The generic control reserves identities without creating a dummy object or loading the
+emulator and board loader reserve at least that many identities. They start
+at the longest run of unused pager slots in the next table-sized interval,
+preferring the earliest on ties. A full table keeps the original floor. The generic control reserves identities without creating a dummy object or loading the
 full heap. This metadata is not permission for a host callback to allocate identities during
 execution.
 

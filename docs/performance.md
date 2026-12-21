@@ -54,3 +54,11 @@ Dispatch includes the two extra words after retiring the last decoded
 fetch in the exploratory run. All 22 key transitions and one motion
 reached the guest input conversion path. The estimate was 208.528
 cycles per bytecode.
+
+## Allocation
+
+Starting at 52,136 on the 32,768-entry board pager reduced fetch
+collisions from 437 to 9, backing writes from 4,722 to 128 words and
+save commits from 436 to 13. Estimated cycles per bytecode fell to
+208.229. Both replays matched every dispatch and frame. The board boot
+generator emitted the same cursor. Physical SD latency is unmeasured.

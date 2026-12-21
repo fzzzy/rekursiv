@@ -54,14 +54,14 @@ fields and a converted compiled method. Initial arguments and temporaries must a
 context slots. A nil sender terminates only the initial diagnostic root invocation. Other returns
 validate and resume their target context.
 
-The halted loader reserves the imported identity range with `Service::ReserveIdentities(32768)`. It
+The halted loader reserves the imported identity range with `Service::ReserveIdentities`. It
 configures compact code 2 as class SmallInteger and supplies initial resident objects and backing
 records. The reservation changes no heap data and never lowers the allocator counter. Allocation and
 collection during execution require no further host service calls.
 
 The interpreter reads saved context IP/SP, method, and receiver through OBJEKT. IP is the guest's
-one-based byte offset. SP counts occupied slots, including temporaries. The interpreter writes these
-fields back at each bytecode boundary and before activation. It clears popped slots to guest nil so
+one-based byte offset. SP counts occupied slots, including temporaries. The interpreter keeps IP and SP in R8 and R9 and writes them back
+before sends, process switches and stops. It clears popped slots to guest nil so
 unused stack fields cannot retain objects.
 
 The simulator installs the machine collector alongside the interpreter:
