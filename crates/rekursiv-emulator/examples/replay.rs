@@ -80,6 +80,9 @@ fn main() -> Result<()> {
         "1000ticks/ms"
     };
     m.devices = presentation::workstation(0, if timeline.is_some() { u64::MAX } else { 1000 });
+    if env::var_os("REPLAY_MEMORY").is_some() {
+        m.memory_trace = Some(Vec::new());
+    }
     m.objekt_metrics_enabled = true;
     m.enable_cycle_estimate(timing::Config::DRAM)?;
     let rev = std::process::Command::new("git")
@@ -209,6 +212,14 @@ fn main() -> Result<()> {
         );
     }
     fs::create_dir_all(&out)?;
+    if let Some(requests) = &m.memory_trace {
+        use std::io::Write;
+        let mut file = std::io::BufWriter::new(fs::File::create(out.join("memory"))?);
+        for &(addr, write) in requests {
+            file.write_all(&(addr | (u32::from(write) << 31)).to_be_bytes())?;
+        }
+        file.flush()?;
+    }
     fs::write(out.join("clock"), times)?;
     for (file, data, size) in [("dispatch", &trace, 13), ("pixels", &frames, 640 * 480 / 8)] {
         println!("{file} sha256={}", checksum(data));

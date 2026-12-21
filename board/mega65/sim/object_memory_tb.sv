@@ -2,7 +2,7 @@
 // The cached object memory against the chip model: random reads and writes
 // over addresses chosen to collide in the cache, checked against a
 // reference, with the completion sometimes held. Run by sim/object_memory.sh.
-module object_memory_tb #(parameter integer CLK_HZ = 25_200_000);
+module object_memory_tb #(parameter bit OPEN_ROW = 0, parameter integer CACHE_BITS = 6, QUEUE_BITS = 2, CLK_HZ = 25_200_000);
     logic clk = 0, rst = 1;
     always #5 clk = ~clk;
 
@@ -16,7 +16,7 @@ module object_memory_tb #(parameter integer CLK_HZ = 25_200_000);
     logic [15:0] dq_out, dq_in;
 
     // A 64-word cache makes collisions and evictions frequent.
-    object_memory #(.CLK_HZ(CLK_HZ), .CACHE_BITS(6), .QUEUE_BITS(2)) dut (
+    object_memory #(.OPEN_ROW(OPEN_ROW), .CLK_HZ(CLK_HZ), .CACHE_BITS(CACHE_BITS), .QUEUE_BITS(QUEUE_BITS)) dut (
         .clk_i(clk), .rst_i(rst),
         .mem_valid_i(valid), .mem_ready_o(ready), .mem_write_i(write), .mem_addr_i(addr),
         .mem_data_i(wdata), .mem_rsp_valid_o(rsp_valid), .mem_rsp_ready_i(rsp_ready),
@@ -34,8 +34,10 @@ module object_memory_tb #(parameter integer CLK_HZ = 25_200_000);
     int errors = 0, reads = 0, writes = 0, fast_reads = 0;
     longint cycle = 0;
     always @(posedge clk) cycle <= cycle + 1;
+    string trace_file;
     initial begin
-        #100_000_000;
+        if ($test$plusargs("trace=")) #4_000_000_000;
+        else #100_000_000;
         $display("timeout: state %0d queue %0d chip_busy %0d test_done %0d", dut.state, dut.queue_count, dut.chip_busy, test_done);
         $fatal(1, "object memory timeout");
     end
@@ -74,19 +76,49 @@ module object_memory_tb #(parameter integer CLK_HZ = 25_200_000);
         rst = 0;
         while (!test_done) @(posedge clk);
         if (test_failed) $fatal(1, "power-on check failed");
-        // Three regions that share cache indexes, 96 words each.
-        for (int i = 0; i < 40000; i++) begin
-            logic [23:0] at;
-            at = 24'($urandom_range(0, 2)) * 24'h010040 + 24'($urandom_range(0, 95));
-            access($urandom_range(0, 2) == 0, at, {$urandom, $urandom} & 40'hff_ffff_ffff);
+        if ($value$plusargs("trace=%s", trace_file)) begin
+            int fd, count;
+            logic [31:0] request;
+            fd = $fopen(trace_file, "rb");
+            if (!fd) $fatal(1, "cannot open %s", trace_file);
+            // Saturated replay. The trace carries no image data. Generate
+            // reproducible writes and check every subsequently read value.
+            count = $fread(request, fd);
+            while (count == 4) begin
+                access(request[31], request[23:0], 40'(cycle));
+                count = $fread(request, fd);
+            end
+            if (count != 0 || reads == 0) $fatal(1, "invalid memory trace");
+            $fclose(fd);
+            while (!dut.queue_empty || dut.chip_busy) @(posedge clk);
+            $display("trace cycles=%0d requests=%0d", cycle, reads+writes);
+            if (errors != 0 || chip.errors != 0) $fatal(1, "trace errors");
+            $finish;
+        end else begin
+            // Include a row end, an interrupted read run, and dirty replacements.
+            for (int j = 250; j < 270; j++) access(0, 24'(j), 0);
+            access(1, 270, 40'hcafe);
+            access(0, 270, 0);
+            // Three regions that share cache indexes, 96 words each.
+            for (int i = 0; i < 40000; i++) begin
+                logic [23:0] at;
+                at = 24'($urandom_range(0, 2)) * 24'h010040 + 24'($urandom_range(0, 95));
+                access($urandom_range(0, 2) == 0, at, {$urandom, $urandom} & 40'hff_ffff_ffff);
+            end
+            // Every written word must have reached the chip: read each back
+            // after the cache has been filled with other addresses.
+            for (int i = 0; i < 64; i++) access(0, 24'h200000 + 24'(i), 0);
+            foreach (reference[at]) access(0, at, 0);
+            $display("%0d writes, %0d reads (%0d answered from the cache), %0d errors, violations %0d",
+                     writes, reads, fast_reads, errors, chip.errors);
+            if (errors != 0 || chip.errors != 0) $fatal(1, "memory check failed");
+            $finish;
         end
-        // Every written word must have reached the chip: read each back
-        // after the cache has been filled with other addresses.
-        for (int i = 0; i < 64; i++) access(0, 24'h200000 + 24'(i), 0);
-        foreach (reference[at]) access(0, at, 0);
-        $display("%0d writes, %0d reads (%0d answered from the cache), %0d errors, violations %0d",
-                 writes, reads, fast_reads, errors, chip.errors);
-        if (errors != 0 || chip.errors != 0) $fatal(1, "memory check failed");
-        $finish;
     end
+    memory_stats stats (
+        .clk, .enabled(dut.test_done_o),
+        .read_request(dut.mem_accept && !dut.mem_write_i),
+        .chip_request(dut.valid && dut.ready),
+        .chip_write(dut.write), .addr(dut.addr),
+        .refresh(dut.chip.command == 3'b001));
 endmodule

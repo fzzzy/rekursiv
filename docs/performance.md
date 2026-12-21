@@ -105,3 +105,30 @@ differed after the key at 440,000, following opcode 188 in method
 pre-fill clock restored all 1,200,000 dispatches and all phase pixels
 at 84,280,738 retirements and 200.571 estimated cycles per bytecode.
 All phase pixels matched under the normal clock too.
+
+## SDRAM traffic
+
+```sh
+REPLAY_MEMORY=1 replay interactive target/traffic
+board/mega65/sim/object_memory.sh target/traffic/memory
+OPEN_ROW=1 board/mega65/sim/object_memory.sh target/traffic/memory
+OPEN_ROW=1 board/mega65/sim/object_memory.sh
+```
+
+The memory file stores a big-endian 32-bit address per RAM request
+with bit 31 set for writes, including collector traffic. The simulation
+replays that order against the board cache and chip model with synthetic
+data and random response stalls. It omits CPU gaps and SD latency.
+A run ends on a physical write, a refresh, a nonconsecutive address or a
+row boundary. The paging simulation reports the same counters in situ.
+Page fills **write** RAM. Sequential chip reads can occur on dirty saves,
+guest reads and during collection. OPEN_ROW keeps at most one row open
+for the next demanded column. Only a completed miss fills the cache.
+Writes and refresh close the row, and the last column auto-precharges.
+
+The interactive replay issued 12,200,187 RAM requests. Of 6,514,051
+reads, 6,074,959 hit the cache. The remaining 439,092 used 301,067
+runs (1.46 words per run, maximum 13). Allowing open rows increased
+total simulation cycles from 68,039,543 to 68,121,657, or 5.577 to
+5.584 per request including driver gaps. Closing rows for intervening
+writes costs more than the saved activations. Leave this experiment off.

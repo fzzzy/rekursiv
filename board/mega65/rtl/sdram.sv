@@ -13,6 +13,7 @@
 // pulses when it has completed, with rdata_o for a read. Refresh runs
 // between requests.
 module sdram #(
+    parameter bit OPEN_ROW = 0,
     parameter integer CLK_HZ = 25_200_000
 )(
     input  logic        clk_i,
@@ -74,7 +75,13 @@ module sdram #(
     assign sdram_cke_o  = 1'b1;
     assign sdram_dqml_o = 1'b0;
     assign sdram_dqmh_o = 1'b0;
-    assign ready_o = state == IDLE && !refresh_due;
+    // The client still owns every request. Keep at most one row open,
+    // bounded by its last column or the next refresh. No speculative fills.
+    logic row_open;
+    wire continuation = !write_i && addr_i[22:8] == request_addr[22:8] &&
+                        addr_i[7:0] == request_addr[7:0] + 1'b1;
+    wire close_row = row_open && (refresh_due || (valid_i && !continuation));
+    assign ready_o = state == IDLE && !refresh_due && !close_row;
 
     always_ff @(posedge clk_i) dq_in <= sdram_dq_i;
 
@@ -84,6 +91,7 @@ module sdram #(
         sdram_dq_oe_o <= 1'b0;
         if (rst_i) begin
             state <= POWER_UP;
+            row_open <= 0;
             timer <= 16'(POWER_UP_CYCLES);
             step <= '0;
             refresh_timer <= '0;
@@ -123,11 +131,26 @@ module sdram #(
                     state <= REFRESH_WAIT;
                 end
                 IDLE: begin
-                    if (refresh_due) begin
+                    if (close_row) begin
+                        command <= PRECHARGE;
+                        sdram_a_o <= 13'h400;
+                        row_open <= 0;
+                        if (FAST) begin
+                            timer <= 0;
+                            state <= REFRESH_WAIT;
+                        end
+                    end else if (refresh_due) begin
                         command <= REFRESH;
                         refresh_due <= 1'b0;
                         timer <= REFRESH_DELAY;
                         state <= REFRESH_WAIT;
+                    end else if (valid_i && row_open) begin
+                        request_addr <= addr_i;
+                        command <= READ;
+                        sdram_a_o <= {2'b00, &addr_i[7:0], addr_i[7:0], 2'b00};
+                        row_open <= !(&addr_i[7:0]);
+                        step <= 0;
+                        state <= READ_WAIT;
                     end else if (valid_i) begin
                         request_write <= write_i;
                         request_addr <= addr_i;
@@ -154,6 +177,10 @@ module sdram #(
                         state <= WRITE_DATA;
                     end else begin
                         command <= READ;
+                        if (OPEN_ROW && !(&request_addr[7:0])) begin
+                            sdram_a_o[10] <= 0;
+                            row_open <= 1;
+                        end
                         state <= READ_WAIT;
                     end
                 end

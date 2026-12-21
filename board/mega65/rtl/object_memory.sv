@@ -17,6 +17,7 @@
 // test_done_o rises when the check ends; test_failed_o and test_address_o
 // report the first mismatch. OBJEKT's channel is served only after a pass.
 module object_memory #(
+    parameter bit OPEN_ROW = 0,
     parameter integer MEMORY_WORDS = 8388608,
     parameter integer CLK_HZ = 25_200_000,
     parameter integer CACHE_BITS = 14,
@@ -56,7 +57,7 @@ module object_memory #(
     logic [22:0] addr;
     logic [63:0] wdata, rdata;
 
-    sdram #(.CLK_HZ(CLK_HZ)) chip (
+    sdram #(.OPEN_ROW(OPEN_ROW), .CLK_HZ(CLK_HZ)) chip (
         .clk_i, .rst_i,
         .valid_i(valid), .ready_o(ready), .write_i(write), .addr_i(addr), .wdata_i(wdata),
         .rsp_valid_o(rsp_valid), .rdata_o(rdata),

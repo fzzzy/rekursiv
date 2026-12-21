@@ -135,4 +135,10 @@ module system_tb #(parameter integer PAGER_BITS = 10, CLK_HZ = 25_200_000);
         for (int i = 0; i < 8; i++) $display("debug[%0d] = %08x   disk[%0d] = %08x", i, debug[i], i, disk[i]);
         $finish;
     end
+    memory_stats stats (
+        .clk, .enabled(machine.object_ram.test_done_o),
+        .read_request(machine.object_ram.mem_accept && !machine.object_ram.mem_write_i),
+        .chip_request(machine.object_ram.valid && machine.object_ram.ready),
+        .chip_write(machine.object_ram.write), .addr(machine.object_ram.addr),
+        .refresh(machine.object_ram.chip.command == 3'b001));
 endmodule

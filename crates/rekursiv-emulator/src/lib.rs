@@ -93,6 +93,9 @@ pub struct Machine {
     pub stats: Statistics,
     /// Optional detailed observations; leave disabled for normal execution.
     pub objekt_metrics_enabled: bool,
+    /// Optional ordered RAM requests, including transfers and collector work.
+    /// Retain addresses and direction only. Does not include bootstrap.
+    pub memory_trace: Option<Vec<(u32, bool)>>,
     pub fault: Option<Fault>,
     // The cycle-independent executor can finish RAM immediately, but keeps the
     // reply private until the same architectural barrier as LOGIK. Guest work
@@ -155,6 +158,7 @@ impl Machine {
             devices: Device::default(),
             stats: Statistics::default(),
             objekt_metrics_enabled: false,
+            memory_trace: None,
             fault: None,
             pending_object: None,
             recovery: None,
@@ -369,7 +373,12 @@ impl Machine {
                 .recovery
                 .as_mut()
                 .unwrap()
-                .execute(instruction.recovery, data, &mut self.objekt)
+                .execute(
+                    instruction.recovery,
+                    data,
+                    &mut self.objekt,
+                    self.memory_trace.as_mut(),
+                )
                 .map_err(|status| self.fail(4, Some(status)))?;
             if let Some(timing) = &mut self.cycle_estimate {
                 match instruction.recovery {
@@ -404,7 +413,10 @@ impl Machine {
         }
         if let Some(command) = command {
             self.stats.object_commands += 1;
-            let response = if self.objekt_metrics_enabled || self.cycle_estimate.is_some() {
+            let response = if self.objekt_metrics_enabled
+                || self.cycle_estimate.is_some()
+                || self.memory_trace.is_some()
+            {
                 let before = self
                     .objekt_metrics_enabled
                     .then(|| metrics::Observation::capture(&self.objekt, command));
@@ -412,7 +424,7 @@ impl Machine {
                     .cycle_estimate
                     .as_ref()
                     .map(|_| timing::ObjectPath::capture(&self.objekt, command));
-                let outcome = self.objekt.execute(command, false);
+                let outcome = self.observed_command(command);
                 if let Some(before) = before {
                     self.stats
                         .objekt
@@ -453,7 +465,7 @@ impl Machine {
                     .cycle_estimate
                     .as_ref()
                     .map(|_| timing::ObjectPath::capture(&self.objekt, fetch));
-                let outcome = self.objekt.execute(fetch, false);
+                let outcome = self.observed_command(fetch);
                 if let Some(path) = path {
                     let timing = self.cycle_estimate.as_mut().unwrap();
                     timing.speculative_miss();
@@ -474,7 +486,7 @@ impl Machine {
                     .cycle_estimate
                     .as_ref()
                     .map(|_| timing::ObjectPath::capture(&self.objekt, command));
-                let outcome = self.objekt.execute(command, false);
+                let outcome = self.observed_command(command);
                 if let Some(path) = path {
                     let timing = self.cycle_estimate.as_mut().unwrap();
                     timing.object(path, false, &outcome, false);
@@ -550,6 +562,14 @@ impl Machine {
         }
         Ok(Step::Retired)
     }
+    fn observed_command(&mut self, command: Command) -> rekursiv_model::Outcome {
+        let outcome = self.objekt.execute(command, false);
+        if let Some(trace) = &mut self.memory_trace {
+            trace.extend(outcome.memory.iter().map(|e| (e.address, e.write)));
+        }
+        outcome
+    }
+
     fn join_object(&mut self, issues: bool) -> Result<()> {
         if let Some(timing) = &mut self.cycle_estimate {
             timing.join(issues);

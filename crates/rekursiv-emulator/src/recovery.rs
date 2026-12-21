@@ -98,7 +98,13 @@ impl RecoveryState {
                 | (u64::from(e.new) << 4),
         )
     }
-    pub fn execute(&mut self, op: Recovery, data: Word, model: &mut Model) -> Result<Word, Status> {
+    pub fn execute(
+        &mut self,
+        op: Recovery,
+        data: Word,
+        model: &mut Model,
+        trace: Option<&mut Vec<(u32, bool)>>,
+    ) -> Result<Word, Status> {
         if (!self.initialized && !matches!(op, Recovery::Begin | Recovery::BeginMinor))
             || self.committed
         {
@@ -199,6 +205,9 @@ impl RecoveryState {
                     return Err(Status::BoundsError);
                 }
                 if op == Recovery::ReadBody {
+                    if let Some(t) = trace {
+                        t.push((e.base + n as u32, false));
+                    }
                     result = model.memory[e.base as usize + n as usize];
                     self.copied = Some((n as u32, result));
                 } else {
@@ -206,6 +215,9 @@ impl RecoveryState {
                     let (offset, word) = self.copied.ok_or(Status::BadCommand)?;
                     if u64::from(offset) != n || self.write_offset != offset {
                         return Err(Status::BadCommand);
+                    }
+                    if let Some(t) = trace {
+                        t.push((base + offset, true));
                     }
                     model.memory[base as usize + offset as usize] = word;
                     self.copied = None;
