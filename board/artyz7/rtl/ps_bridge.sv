@@ -121,7 +121,16 @@ module ps_bridge (
     output logic        mouse_x_neg_o,
     output logic        mouse_y_step_o,
     output logic        mouse_y_neg_o,
-    output logic        mouse_button_o
+    output logic        mouse_button_o,
+
+    // Framebuffer readback + live cursor coordinates
+    output logic [13:0] fb_addr_o,
+    input  logic [31:0] fb_data_i,
+    input  logic        fb_busy_i,
+    input  logic [10:0] cursor_x_i,
+    input  logic [10:0] cursor_y_i,
+    input  logic [10:0] visible_width_i,
+    input  logic [10:0] visible_height_i
 );
     // ---------------------------------------------------------------------
     // Single-beat AXI3 write & read handlers
@@ -146,7 +155,12 @@ module ps_bridge (
     logic        r_valid;
     logic [11:0] r_id_q;
     logic [31:0] r_data_q;
-    assign s_axi_arready = !r_valid;
+    // Framebuffer readback address & freshness handshake (waits if LOGIK wrote on this cycle)
+    logic [13:0] fb_addr_q;
+    logic        fb_fresh;
+    assign fb_addr_o = fb_addr_q;
+    wire reading_fb = (s_axi_araddr[11:2] == 10'h01B); // 0x06C
+    assign s_axi_arready = !r_valid && (!reading_fb || fb_fresh);
     assign s_axi_rid     = r_id_q;
     assign s_axi_rdata   = r_data_q;
     assign s_axi_rresp   = 2'b00;
@@ -217,6 +231,11 @@ module ps_bridge (
             10'h015: rd_val = host_display_o[5];
             10'h016: rd_val = host_display_o[6];
             10'h017: rd_val = host_display_o[7];
+            // 0x068..0x074: framebuffer readback & cursor/display info
+            10'h01A: rd_val = {18'd0, fb_addr_q};
+            10'h01B: rd_val = fb_data_i;
+            10'h01C: rd_val = {5'd0, cursor_y_i, 5'd0, cursor_x_i};
+            10'h01D: rd_val = {frame_visible_i, 9'd0, visible_height_i, visible_width_i};
             // 0x080..0x0A8: mailbox request
             10'h020: rd_val = {30'd0, mb_rsp_valid, mb_req_valid};
             10'h021: rd_val = {28'd0, mb_op};
@@ -252,7 +271,11 @@ module ps_bridge (
             mouse_x_step_o <= 1'b0; mouse_x_neg_o <= 1'b0;
             mouse_y_step_o <= 1'b0; mouse_y_neg_o <= 1'b0;
             mouse_button_o <= 1'b0;
+            fb_addr_q <= 14'd0;
+            fb_fresh  <= 1'b0;
         end else begin
+            // Refresh framebuffer data latch whenever Port A is not busy with a LOGIK write
+            if (!fb_busy_i) fb_fresh <= 1'b1;
             // Single-cycle HID pulses clear automatically
             key_valid_o    <= 1'b0;
             mouse_x_step_o <= 1'b0;
@@ -287,6 +310,10 @@ module ps_bridge (
                 r_valid  <= 1'b1;
                 r_id_q   <= s_axi_arid;
                 r_data_q <= rd_val;
+                if (reading_fb) begin
+                    fb_addr_q <= fb_addr_q + 14'd1;
+                    fb_fresh  <= 1'b0;
+                end
             end else if (r_valid && s_axi_rready) begin
                 r_valid <= 1'b0;
             end
@@ -327,6 +354,11 @@ module ps_bridge (
                         mouse_y_step_o <= wr_data[2];
                         mouse_y_neg_o  <= wr_data[3];
                         if (wr_data[5]) mouse_button_o <= wr_data[4];
+                    end
+                    // Framebuffer readback address 0x068
+                    10'h01A: begin
+                        fb_addr_q <= wr_data[13:0];
+                        fb_fresh  <= 1'b0;
                     end
                     // Mailbox response 0x0C0..0x0E4
                     10'h030: mb_rsp_status       <= wr_data[3:0];

@@ -53,6 +53,7 @@ if {[llength $ps7_init_files] > 0} {
 add_files -fileset sources_1 [list \
     $here/rtl/artyz7_ps_top.sv \
     $here/rtl/axi_hp_object_memory.sv \
+    $here/rtl/display_fb.sv \
     $here/rtl/ps_bridge.sv \
     $root/board/mega65/rtl/display.sv \
     $root/board/mega65/rtl/hex_display.sv \

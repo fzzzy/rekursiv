@@ -189,6 +189,10 @@ module artyz7_ps_top #(
 
     logic        key_valid, key_down, mouse_x_step, mouse_x_neg, mouse_y_step, mouse_y_neg, mouse_btn;
     logic [7:0]  key_code;
+    logic [13:0] fb_addr;
+    logic [31:0] fb_data;
+    logic        fb_busy;
+    logic [10:0] cursor_x, cursor_y, visible_width, visible_height;
 
     ps_bridge bridge (
         .clk_i(clk_cpu), .rst_i(rst_bridge),
@@ -224,7 +228,10 @@ module artyz7_ps_top #(
         .key_valid_o(key_valid), .key_code_o(key_code), .key_down_o(key_down),
         .mouse_x_step_o(mouse_x_step), .mouse_x_neg_o(mouse_x_neg),
         .mouse_y_step_o(mouse_y_step), .mouse_y_neg_o(mouse_y_neg),
-        .mouse_button_o(mouse_btn)
+        .mouse_button_o(mouse_btn),
+        .fb_addr_o(fb_addr), .fb_data_i(fb_data), .fb_busy_i(fb_busy),
+        .cursor_x_i(cursor_x), .cursor_y_i(cursor_y),
+        .visible_width_i(visible_width), .visible_height_i(visible_height)
     );
 
     // ---------------------------------------------------------------------
@@ -427,7 +434,6 @@ module artyz7_ps_top #(
     // ---------------------------------------------------------------------
     logic        io_pending;
     logic [23:0] frame_rgb, cursor_rgb;
-    logic [10:0] cursor_x, cursor_y;
     logic        cursor_visible, cursor_inside;
 
     wire        io_debug       = io_address[31:5] == 27'h78; // 0xf00-0xf1f
@@ -468,11 +474,13 @@ module artyz7_ps_top #(
         .button_i(mouse_btn), .cursor_x_o(cursor_x), .cursor_y_o(cursor_y)
     );
 
-    display screen (
+    display_fb screen (
         .clk_i(clk_cpu), .rst_i(rst_cpu),
         .valid_i(io_valid && io_ready && io_display), .write_i(io_write),
         .offset_i(io_bank[5:0]), .data_i(io_data),
         .result_o(display_result), .error_o(display_error),
+        .fb_addr_i(fb_addr), .fb_data_o(fb_data), .fb_busy_o(fb_busy),
+        .visible_width_o(visible_width), .visible_height_o(visible_height),
         .video_clk_i(clk_pix), .x_i(x), .y_i(y),
         .visible_o(frame_visible), .inside_o(frame_inside), .rgb_o(frame_rgb)
     );
