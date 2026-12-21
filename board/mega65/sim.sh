@@ -12,7 +12,7 @@ mkdir -p "$here/build/sim"
 "$here/sim/make_card.py" "$here/build/sim/card.img" REKURSIV.IMG="$here/build/sim/store.img" \
     REKURSIV.FW="$here/build/sim/REKURSIV.FW" REKURSIV.BOO="$here/build/sim/REKURSIV.BOO"
 cd "$here"
-verilator -GMEMORY_PROFILE="${REKURSIV_MEMORY_PROFILE:-0}" -GNAM_WORDS="${REKURSIV_NAM_WORDS:-256}" -GSTACK_WORDS="${REKURSIV_STACK_WORDS:-32}" -GCLK_HZ="${CLK_HZ:-25200000}" --binary --timing -j "${JOBS:-4}" -Wno-fatal -Wno-lint -Wno-style --Mdir build/sim/obj --top-module system_tb \
+verilator -GMEMORY_PROFILE="${REKURSIV_MEMORY_PROFILE:-1}" -GNAM_WORDS="${REKURSIV_NAM_WORDS:-256}" -GSTACK_WORDS="${REKURSIV_STACK_WORDS:-32}" -GCLK_HZ="${CLK_HZ:-25200000}" --binary --timing -j "${JOBS:-4}" -Wno-fatal -Wno-lint -Wno-style --Mdir build/sim/obj --top-module system_tb \
     -I"$root/rtl" -I"$root" -I"$root/vendor/hardfloat/source" -I"$root/vendor/hardfloat/source/RISCV" \
     system_tb.sv sim/sd_card_model.sv sim/memory_stats.sv sim/sdram_model.sv rtl/rekursiv_system.sv rtl/display.sv rtl/workstation.sv rtl/keyboard.sv rtl/perf_counters.sv rtl/mouse.sv rtl/object_memory.sv rtl/sdram.sv rtl/disk_processor.sv rtl/sd_spi.sv \
     "$root"/vendor/picorv32/picorv32.v "$root"/rtl/hardfloat.sv "$root"/rtl/logik*.sv \

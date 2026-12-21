@@ -14,7 +14,7 @@
 //   the processor. The start record says whether collection is enabled and
 //   where the collector begins.
 module rekursiv_system #(
-    parameter integer MEMORY_PROFILE = 0,
+    parameter integer MEMORY_PROFILE = 1,
     parameter integer CLK_HZ = 25_200_000,
     parameter integer PAGER_BITS = 15,
     parameter integer MEMORY_WORDS = 8388608,

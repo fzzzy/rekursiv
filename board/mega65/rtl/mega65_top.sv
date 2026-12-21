@@ -8,7 +8,7 @@
 // run without a fault; red on a processor fault.
 //
 // Port names follow the MiSTer2MEGA65 R6 pin constraint file.
-module mega65_top #(parameter integer MEMORY_PROFILE = 0, parameter bit FAST_CORE = 0, parameter integer NAM_WORDS = 256, STACK_WORDS = 32) (
+module mega65_top #(parameter integer MEMORY_PROFILE = 1, parameter bit FAST_CORE = 0, parameter integer NAM_WORDS = 256, STACK_WORDS = 32) (
     input  logic       clk_i,            // 100 MHz
 
     // HDMI connector
