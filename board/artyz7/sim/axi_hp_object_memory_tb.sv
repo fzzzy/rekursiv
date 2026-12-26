@@ -14,7 +14,7 @@ module axi_hp_object_memory_tb;
 
     logic clk;
     initial clk = 1'b0;
-    always #5 clk = ~clk;
+    always #5 clk <= ~clk;
 
     logic rst = 1'b1;
     logic core_rst = 1'b0;
