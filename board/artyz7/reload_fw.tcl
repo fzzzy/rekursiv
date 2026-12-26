@@ -10,6 +10,6 @@ dow $elf
 con
 after 500
 targets -set -nocase -filter {name =~ "APU*"}
-puts [format "PL STATUS : 0x%08x" [mrd -force -value 0x40000000]]
-puts [format "HOST[3]   : 0x%08x" [mrd -force -value 0x4000004C]]
-puts [format "HOST[6]   : 0x%08x" [mrd -force -value 0x40000058]]
+puts [format {PL STATUS : 0x%08x} [mrd -force -value 0x40000000]]
+puts [format {HOST[3]   : 0x%08x} [mrd -force -value 0x4000004C]]
+puts [format {HOST[6]   : 0x%08x} [mrd -force -value 0x40000058]]
