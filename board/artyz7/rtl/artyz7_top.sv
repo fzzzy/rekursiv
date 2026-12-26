@@ -326,7 +326,7 @@ module artyz7_top #(
     always_comb unique case (io_address[3:2])
         2'd0:    identity = 32'h524b494f; // "RKIO"
         2'd1:    identity = 32'h00010001;
-        default: identity = 32'h0000007f;
+        default: identity = 32'h00000040; // display bitmap upload only
     endcase
 
     display screen (
