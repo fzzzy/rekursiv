@@ -32,7 +32,7 @@ module artyz7_top #(
     // Clocks: 125 MHz -> VCO = 1007.8125 MHz
     //   clk_x5  = 125.9766 MHz (TMDS 5x DDR serializer)
     //   clk_pix =  25.1953 MHz (640x480 @ 59.99 Hz video clock)
-    //   clk_cpu =  20.9961 MHz (LOGIK/OBJEKT clock; -1 speed grade closes FP64 cleanly)
+    //   clk_cpu =  25.1953 MHz (phase-aligned LOGIK/OBJEKT clock)
     // ---------------------------------------------------------------------
     logic clk_fb, clk_x5_raw, clk_pix_raw, clk_cpu_raw, clk_x5, clk_pix, clk_cpu, locked;
 
@@ -43,7 +43,7 @@ module artyz7_top #(
         .CLKFBOUT_MULT_F (16.125),
         .CLKOUT0_DIVIDE_F(8.0),
         .CLKOUT1_DIVIDE  (40),
-        .CLKOUT2_DIVIDE  (48)
+        .CLKOUT2_DIVIDE  (40)
     ) mmcm (
         .CLKIN1  (clk_i),
         .CLKFBIN (clk_fb),
@@ -362,7 +362,7 @@ module artyz7_top #(
         end
     end
 
-    perf_counters counters (
+    perf_counters #(.CLK_HZ(25_195_313)) counters (
         .clk_i(clk_cpu), .rst_i(rst_cpu),
         .retire_i(retired && !gc_active), .dispatch_i(dispatched),
         .command_i(cmd_valid && cmd_ready), .collecting_i(gc_active),

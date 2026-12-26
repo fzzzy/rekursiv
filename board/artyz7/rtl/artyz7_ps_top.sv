@@ -50,7 +50,7 @@ module artyz7_ps_top #(
     // Clocks: 125 MHz -> VCO = 1007.8125 MHz
     //   clk_x5  = 125.9766 MHz (TMDS 5x DDR serializer)
     //   clk_pix =  25.1953 MHz (640x480 @ 59.99 Hz video)
-    //   clk_cpu =  20.9961 MHz (LOGIK/OBJEKT + AXI GP0/HP0 clock)
+    //   clk_cpu =  25.1953 MHz (phase-aligned LOGIK/OBJEKT + AXI GP0/HP0 clock)
     // ---------------------------------------------------------------------
     logic clk_fb, clk_x5_raw, clk_pix_raw, clk_cpu_raw, clk_x5, clk_pix, clk_cpu, locked;
 

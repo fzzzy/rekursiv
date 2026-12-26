@@ -49,8 +49,10 @@ synth_design -top artyz7_top -part $part \
 
 # Avoid Vivado 2026.1 block RAM power opt stall (same as MEGA65 build.tcl)
 opt_design -retarget -propconst -sweep -bufg_opt
-place_design
-route_design
+place_design -directive Explore
+phys_opt_design -directive AggressiveExplore
+route_design -directive Explore
+phys_opt_design -directive AggressiveExplore
 
 report_utilization    -file $out/utilization.rpt
 report_utilization -hierarchical -hierarchical_depth 3 -file $out/utilization_modules.rpt
