@@ -12,7 +12,7 @@ foreach {uc mem} [list \
     $root/board/mega65/display.uc $out/display_boot.mem] {
     if {![file exists $mem]} {
         exec cargo run --manifest-path $root/Cargo.toml --release --locked \
-            -p rekursiv-model --example boot_stream -- $uc $mem 8192 4096 none
+            -p rekursiv-model --example boot_stream -- $uc $mem 8192 4096 none >@stdout 2>@stderr
     }
 }
 
