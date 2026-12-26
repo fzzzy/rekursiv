@@ -212,7 +212,7 @@ module ps_bridge (
     always_comb begin
         rd_val = 32'd0;
         case (s_axi_araddr[11:2])
-            10'h000: rd_val = {pc_i, fault_i, 1'b0, reboot_req_q, frame_visible_i, boot_valid_q,
+            10'h000: rd_val = {pc_i, 4'd0, fault_i, 1'b0, reboot_req_q, frame_visible_i, boot_valid_q,
                                soft_rst_q, service_i, booted_i, halted_i};
             10'h003: rd_val = build_i;
             10'h004: rd_val = io_refused_i;
