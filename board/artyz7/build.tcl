@@ -1,9 +1,20 @@
-# Non-project Vivado build of Rekursiv Stage 1 on Arty Z7-20 (xc7z020clg400-1)
+# Non-project Vivado build of Rekursiv Stage 1 on Arty Z7-20 (xc7z020clg400-1).
+# Prefer running via board/artyz7/build.sh; if invoked directly on a clean
+# checkout, generate the missing Stage 1 boot ROM images first.
 set part xc7z020clg400-1
 set here [file dirname [file normalize [info script]]]
 set root [file normalize $here/../..]
 set out  $here/build
 file mkdir $out
+
+foreach {uc mem} [list \
+    $root/board/mega65/hello.uc   $out/hello_boot.mem \
+    $root/board/mega65/display.uc $out/display_boot.mem] {
+    if {![file exists $mem]} {
+        exec cargo run --manifest-path $root/Cargo.toml --release --locked \
+            -p rekursiv-model --example boot_stream -- $uc $mem 8192 4096 none
+    }
+}
 
 read_verilog -sv [list \
     $here/rtl/artyz7_top.sv \
