@@ -10,8 +10,9 @@
 // Register map (byte offsets from 0x4000_0000, 32-bit word aligned):
 //   0x000  CTRL/STATUS (r/w):
 //            read:  [0] halted, [1] booted, [2] service, [3] soft_rst,
-//                   [4] boot_pending, [5] frame_visible, [11:8] fault, [31:16] pc
-//            write: [0] soft_rst (1 = hold Rekursiv core in reset; resets to 1!)
+//                   [4] boot_pending, [5] frame_visible, [6] reboot_req,
+//                   [11:8] fault, [31:16] pc
+//            write: [0] soft_rst (1 = hold Rekursiv core in reset & clear reboot_req; resets to 1!)
 //   0x004  BOOT_LO (w): low 32 bits of 64-bit boot_stream record
 //   0x008  BOOT_HI (w): high 32 bits; launches record (kind 1/3) or start (kind 2)
 //   0x00C  BUILD   (r): {8'PAGER_BITS, 24'CODE_WORDS}
@@ -86,6 +87,7 @@ module ps_bridge (
     input  logic        booted_i,
     input  logic        service_i,
     input  logic        frame_visible_i,
+    input  logic        reboot_req_i,
     input  logic [3:0]  fault_i,
     input  logic [15:0] pc_i,
     input  logic [31:0] build_i,
@@ -172,6 +174,7 @@ module ps_bridge (
     // Boot port & soft reset
     // ---------------------------------------------------------------------
     logic        soft_rst_q;
+    logic        reboot_req_q, reboot_btn_q;
     logic [63:0] boot_rec_q;
     logic        boot_valid_q, start_q;
 
@@ -209,7 +212,7 @@ module ps_bridge (
     always_comb begin
         rd_val = 32'd0;
         case (s_axi_araddr[11:2])
-            10'h000: rd_val = {pc_i, fault_i, 2'd0, frame_visible_i, boot_valid_q,
+            10'h000: rd_val = {pc_i, fault_i, 1'b0, reboot_req_q, frame_visible_i, boot_valid_q,
                                soft_rst_q, service_i, booted_i, halted_i};
             10'h003: rd_val = build_i;
             10'h004: rd_val = io_refused_i;
@@ -268,6 +271,8 @@ module ps_bridge (
             aw_id_q <= '0;   b_id_q <= '0;   aw_addr_q <= '0; w_data_q <= '0;
             r_valid <= 1'b0; r_id_q <= '0;   r_data_q  <= '0;
             soft_rst_q   <= 1'b1; // hold Rekursiv in reset until PS initializes DDR3 & boots
+            reboot_req_q <= 1'b0;
+            reboot_btn_q <= 1'b0;
             boot_rec_q   <= '0;
             boot_valid_q <= 1'b0;
             start_q      <= 1'b0;
@@ -293,7 +298,11 @@ module ps_bridge (
 
             // Clear pending boot handshake when LOGIK/OBJEKT accepts
             if (boot_valid_q && boot_ready_i) boot_valid_q <= 1'b0;
+            // Latch BTN0 reboot request on rising edge; firmware clears it by asserting soft_rst
+            reboot_btn_q <= reboot_req_i;
+            if (reboot_req_i && !reboot_btn_q) reboot_req_q <= 1'b1;
             if (soft_rst_q) begin
+                reboot_req_q <= 1'b0;
                 boot_valid_q <= 1'b0;
                 start_q      <= 1'b0;
                 mb_req_valid <= 1'b0;

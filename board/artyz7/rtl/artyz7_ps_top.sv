@@ -100,7 +100,7 @@ module artyz7_ps_top #(
     wire rst_hdmi   = !locked;
     wire rst_bridge = rst_shift[7];
     logic soft_rst;
-    wire rst_cpu    = rst_bridge || soft_rst || btn_s2[0];
+    wire rst_cpu    = rst_bridge || soft_rst;
 
     // ---------------------------------------------------------------------
     // Zynq-7020 Processing System (PS7) block design wrapper
@@ -215,7 +215,7 @@ module artyz7_ps_top #(
         .boot_record_o(record), .boot_valid_o(boot_valid), .boot_ready_i(boot_ready),
         .start_o(start_request),
         .halted_i(halted), .booted_i(booted), .service_i(service),
-        .frame_visible_i(frame_visible), .fault_i(fault), .pc_i(pc),
+        .frame_visible_i(frame_visible), .reboot_req_i(btn_s2[0]), .fault_i(fault), .pc_i(pc),
         .build_i(build), .io_refused_i(io_refused),
         .debug_i(debug), .perf_i(perf_rows), .host_display_o(host_rows),
 

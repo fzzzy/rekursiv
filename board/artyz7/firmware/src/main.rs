@@ -582,64 +582,82 @@ pub extern "C" fn main() -> ! {
         loop {}
     }
 
-    let store: Option<Store<RamDisk>> = if store_sectors > 0 {
-        let disk = RamDisk {
-            base: STORE_DDR_BASE,
-            sectors: store_sectors,
-        };
-        match Store::open(disk) {
-            Ok(s) => {
-                uart_puts("Opened DDR3 REKURSIV.IMG store\r\n");
-                Some(s)
-            }
-            Err(e) => {
-                uart_puts("Store::open failed: 0x");
-                uart_put_hex(e as u32);
-                uart_puts("\r\n");
-                host_display(0, 0xE300_0000 | (e as u32));
-                None
-            }
-        }
-    } else {
-        None
-    };
-
-    pl_set_reset(true);
-    for _ in 0..1024 {
-        core::hint::spin_loop();
-    }
-    pl_set_reset(false);
-    while (pl_status() & 1) == 0 {}
-
-    let mut sent = 0u32;
-    let rec_base = (BOOT_HDR_ADDR + 16) as *const u32;
-    for i in 0..rec_count {
-        let lo = unsafe { read_volatile(rec_base.add((i * 2) as usize)) };
-        let hi = unsafe { read_volatile(rec_base.add((i * 2 + 1) as usize)) };
-        let rec = (u64::from(hi) << 32) | u64::from(lo);
-        if (rec >> 62) == 0 {
-            continue;
-        }
-        pl_send_boot_record(rec);
-        sent += 1;
-        if (sent & 0xFF) == 0 {
-            host_display(3, sent);
-        }
-    }
-    host_display(3, sent);
-    uart_puts("READY\n");
-
     let mut state = HostState {
-        store,
+        store: None,
         served: 0,
         mouse_x: 0,
         mouse_y: 0,
     };
 
+    let boot_machine = |state: &mut HostState| {
+        // Hold Rekursiv in soft reset (clears start_q, pending mailbox, and BTN0 reboot_req)
+        pl_set_reset(true);
+        for _ in 0..1024 {
+            core::hint::spin_loop();
+        }
+
+        state.store = if store_sectors > 0 {
+            let disk = RamDisk {
+                base: STORE_DDR_BASE,
+                sectors: store_sectors,
+            };
+            match Store::open(disk) {
+                Ok(s) => {
+                    uart_puts("Opened DDR3 REKURSIV.IMG store\r\n");
+                    Some(s)
+                }
+                Err(e) => {
+                    uart_puts("Store::open failed: 0x");
+                    uart_put_hex(e as u32);
+                    uart_puts("\r\n");
+                    host_display(0, 0xE300_0000 | (e as u32));
+                    None
+                }
+            }
+        } else {
+            None
+        };
+        state.served = 0;
+        state.mouse_x = 0;
+        state.mouse_y = 0;
+        host_display(0, 0x524B_5A37);
+        host_display(6, 0);
+        host_display(7, 0);
+
+        pl_set_reset(false);
+        while (pl_status() & 1) == 0 {}
+
+        let mut sent = 0u32;
+        let rec_base = (BOOT_HDR_ADDR + 16) as *const u32;
+        for i in 0..rec_count {
+            let lo = unsafe { read_volatile(rec_base.add((i * 2) as usize)) };
+            let hi = unsafe { read_volatile(rec_base.add((i * 2 + 1) as usize)) };
+            let rec = (u64::from(hi) << 32) | u64::from(lo);
+            if (rec >> 62) == 0 {
+                continue;
+            }
+            pl_send_boot_record(rec);
+            sent += 1;
+            if (sent & 0xFF) == 0 {
+                host_display(3, sent);
+            }
+        }
+        host_display(3, sent);
+        uart_puts("READY\n");
+    };
+
+    boot_machine(&mut state);
+
     let mut line_buf = [0u8; 64];
     let mut line_len = 0usize;
 
     loop {
+        // BTN0 latched a reboot request in ps_bridge (bit 6): cleanly reset and replay boot stream
+        if (pl_status() & (1 << 6)) != 0 {
+            uart_puts("BTN0 reboot requested; replaying boot stream...\r\n");
+            boot_machine(&mut state);
+            continue;
+        }
         state.poll_store();
         while let Some(ch) = uart_try_getc() {
             if ch == b'\n' || ch == b'\r' {
