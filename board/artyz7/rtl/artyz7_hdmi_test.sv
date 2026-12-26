@@ -89,9 +89,11 @@ module artyz7_hdmi_test (
                   (v_cnt >= 10'd420 && v_cnt < 10'd444);
 
     always_comb begin
+        logic px;
+        px = 1'b0;
+        {r, g, b} = 24'h000000;
         if (btn_i[1]) begin
             // Smalltalk-80 style 1-bit grey desktop dither + crisp white window frame
-            logic px;
             if (h_cnt >= 80 && h_cnt < 560 && v_cnt >= 60 && v_cnt < 420) begin
                 if (h_cnt < 84 || h_cnt >= 556 || v_cnt < 64 || v_cnt >= 416 || (v_cnt >= 84 && v_cnt < 88))
                     px = 1'b0; // black border / title bar divider
