@@ -63,6 +63,7 @@ SCREEN_H = 480
 MAX_COMMANDS = 500
 MAX_SLEEP_MS = 300_000
 PROTOCOL_VERSION = "2026-07-28"
+DEFAULT_REMOTE_CTL = "~/src/rekursiv/board/artyz7/rekursiv_ctl.py"
 
 # Smalltalk-80 mouse button codes (Xerox V2 corrected: Red=130, Yellow=129, Blue=128)
 BTN_LEFT = 130
@@ -527,7 +528,7 @@ class SerialLink:
 
 def execute_local(
     script: str, device: str, *, allow_snap_path: bool = True
-) -> tuple[bool, list[str], list[bytes]]:
+) -> tuple[bool, list[str], list[tuple[int, bytes]]]:
     parsed, errors = parse_script(script, allow_snap_path=allow_snap_path)
     if errors:
         return True, ["nothing was executed:"] + errors, []
@@ -538,7 +539,7 @@ def execute_local(
 
     link = SerialLink(device)
     replies: list[str] = []
-    images: list[bytes] = []
+    images: list[tuple[int, bytes]] = []
     failed = False
     try:
         for lineno, op, args in parsed:
@@ -656,7 +657,7 @@ def execute_local(
                             f.write(png)
                         replies.append(f"line {lineno}: ok ({len(png)} bytes -> {args['path']})")
                     else:
-                        images.append(png)
+                        images.append((lineno, png))
                         replies.append(f"line {lineno}: ok ({len(png)} bytes)")
                 else:
                     raise ValueError(f"unhandled op {op}")
@@ -668,9 +669,20 @@ def execute_local(
     return failed, replies, images
 
 
+def format_remote_path(remote_ctl: str) -> str:
+    if remote_ctl.startswith("~/"):
+        return "$HOME/" + shlex.quote(remote_ctl[2:])
+    return shlex.quote(remote_ctl)
+
+
 def execute_script(
-    script: str, device: str, ssh_host: str | None, *, allow_snap_path: bool = True
-) -> tuple[bool, list[str], list[bytes]]:
+    script: str,
+    device: str,
+    ssh_host: str | None,
+    *,
+    allow_snap_path: bool = True,
+    remote_ctl: str = DEFAULT_REMOTE_CTL,
+) -> tuple[bool, list[str], list[tuple[int, bytes]]]:
     if not ssh_host:
         return execute_local(script, device, allow_snap_path=allow_snap_path)
     parsed, errors = parse_script(script, allow_snap_path=allow_snap_path)
@@ -681,19 +693,21 @@ def execute_script(
     if len(parsed) > MAX_COMMANDS:
         return True, [f"{len(parsed)} commands exceeds the {MAX_COMMANDS} per call; split the take"], []
 
-    local_snap_paths: list[str | None] = []
+    # Map source line number -> local destination path (if any) so a failed
+    # earlier `snap` can never shift a later screenshot into the wrong file.
+    local_snap_paths: dict[int, str | None] = {}
     rewritten_lines: list[str] = []
-    for raw in script.splitlines():
+    for lineno, raw in enumerate(script.splitlines(), 1):
         st = raw.strip()
         if st and not st.startswith("#") and st.split(None, 1)[0].lower() == "snap":
             parts = st.split(None, 1)
-            local_snap_paths.append(unquote(parts[1].strip()) if len(parts) > 1 else None)
+            local_snap_paths[lineno] = unquote(parts[1].strip()) if len(parts) > 1 else None
             rewritten_lines.append("snap")
         else:
             rewritten_lines.append(raw)
     remote_script = "\n".join(rewritten_lines) + "\n"
 
-    remote_cmd = f"python3 ~/src/rekursiv/board/artyz7/rekursiv_ctl.py --json --device {shlex.quote(device)}"
+    remote_cmd = f"python3 {format_remote_path(remote_ctl)} --json --device {shlex.quote(device)}"
     proc = subprocess.run(
         ["ssh", "-o", "BatchMode=yes", ssh_host, remote_cmd],
         input=remote_script.encode("utf-8"),
@@ -712,16 +726,21 @@ def execute_script(
 
     failed = bool(payload.get("failed", proc.returncode != 0))
     lines = list(payload.get("lines", []))
-    raw_imgs = [base64.b64decode(b64) for b64 in payload.get("images", [])]
-    returned_imgs: list[bytes] = []
-    for idx, png in enumerate(raw_imgs):
-        dest = local_snap_paths[idx] if idx < len(local_snap_paths) else None
+    returned_imgs: list[tuple[int, bytes]] = []
+    for entry in payload.get("images", []):
+        if isinstance(entry, dict):
+            lineno = int(entry["line"])
+            png = base64.b64decode(entry["data"])
+        else:
+            lineno = -1
+            png = base64.b64decode(entry)
+        dest = local_snap_paths.get(lineno)
         if dest:
             with open(dest, "wb") as f:
                 f.write(png)
-            lines.append(f"saved screenshot ({len(png)} bytes) -> {dest}")
+            lines.append(f"line {lineno}: saved screenshot ({len(png)} bytes) -> {dest}")
         else:
-            returned_imgs.append(png)
+            returned_imgs.append((lineno, png))
     return failed, lines, returned_imgs
 
 
@@ -768,7 +787,7 @@ TOOL_SPEC = {
 }
 
 
-def serve_mcp(host: str, port: int, device: str, ssh_host: str | None) -> None:
+def serve_mcp(host: str, port: int, device: str, ssh_host: str | None, remote_ctl: str = DEFAULT_REMOTE_CTL) -> None:
     lock = threading.Lock()
 
     class Handler(BaseHTTPRequestHandler):
@@ -821,10 +840,10 @@ def serve_mcp(host: str, port: int, device: str, ssh_host: str | None) -> None:
                 else:
                     with lock:
                         failed, lines, imgs = execute_script(
-                            script, device, ssh_host, allow_snap_path=False
+                            script, device, ssh_host, allow_snap_path=False, remote_ctl=remote_ctl
                         )
                     content: list[dict[str, Any]] = [{"type": "text", "text": "\n".join(lines)}]
-                    for png in imgs:
+                    for _lineno, png in imgs:
                         content.append({
                             "type": "image",
                             "data": base64.b64encode(png).decode("ascii"),
@@ -848,6 +867,11 @@ def main() -> int:
     ap = argparse.ArgumentParser(description="CMCU-protocol UART driver & MCP server for Rekursiv Arty Z7-20")
     ap.add_argument("--device", default="/dev/ttyUSB1", help="Serial device on FPGA host (default: /dev/ttyUSB1)")
     ap.add_argument("--ssh", default=None, help="SSH host where Arty Z7-20 is attached (e.g. pop-os.local)")
+    ap.add_argument(
+        "--remote-ctl",
+        default=os.environ.get("REKURSIV_REMOTE_CTL", DEFAULT_REMOTE_CTL),
+        help="Path to rekursiv_ctl.py on --ssh host (or REKURSIV_REMOTE_CTL env var)",
+    )
     ap.add_argument("--commands", "-c", default=None, help="CMCU command script string (reads stdin if omitted)")
     ap.add_argument("--mcp", action="store_true", help="Run stateless HTTP/SSE MCP server")
     ap.add_argument("--json", action="store_true", help="Emit JSON result (including base64 PNGs for snap)")
@@ -856,16 +880,16 @@ def main() -> int:
     args = ap.parse_args()
 
     if args.mcp:
-        serve_mcp(args.host, args.port, args.device, args.ssh)
+        serve_mcp(args.host, args.port, args.device, args.ssh, remote_ctl=args.remote_ctl)
         return 0
 
     script = args.commands if args.commands is not None else sys.stdin.read()
-    failed, lines, imgs = execute_script(script, args.device, args.ssh)
+    failed, lines, imgs = execute_script(script, args.device, args.ssh, remote_ctl=args.remote_ctl)
     if args.json:
         print(json.dumps({
             "failed": failed,
             "lines": lines,
-            "images": [base64.b64encode(p).decode("ascii") for p in imgs],
+            "images": [{"line": ln, "data": base64.b64encode(p).decode("ascii")} for ln, p in imgs],
         }))
     else:
         print("\n".join(lines))

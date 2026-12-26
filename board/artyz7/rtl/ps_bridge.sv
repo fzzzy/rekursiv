@@ -22,6 +22,11 @@
 //   0x040..0x05C  HOST_DISPLAY[0..7] (r/w): 8 rows for right-hand HDMI hex panel
 //   0x060  HID_KEY (w): [7:0] key_code, [8] key_down -> 1-cycle pulse to workstation
 //   0x064  HID_MOUSE (w): [0] x_step, [1] x_neg, [2] y_step, [3] y_neg, [4] button_state, [5] update_btn
+//   0x068  FB_ADDR (r/w): [13:0] word address in display_fb BRAM (auto-increments on FB_DATA read)
+//   0x06C  FB_DATA (r): 32-bit packed monochrome framebuffer word at FB_ADDR
+//   0x070  CURSOR_XY (r): [10:0] cursor_x, [26:16] cursor_y
+//   0x074  DISPLAY_INFO (r): [10:0] visible_width, [21:11] visible_height,
+//                            [27:22] visible_stride, [31] frame_visible
 //   0x080..0x0EC  OBJEKT backing-store mailbox (matches disk_processor.sv +0x80):
 //            0x080  MB_STATUS (r): [0] request waiting
 //            0x084  MB_OP     (r)
@@ -36,6 +41,7 @@
 //            0x0D4  MB_RSP_SIZE   (w)  0x0D8 MB_RSP_COND   (w)
 //            0x0DC  MB_RSP_DAT_LO (w)  0x0E0 MB_RSP_DAT_HI (w)
 //            0x0E4  MB_RSP_SEND   (w)  writing any value sends reply to OBJEKT
+//   0x0F0..0x10C  PERF[0..7] (r): perf_counters.sv BCD decimal counter rows
 module ps_bridge (
     input  logic        clk_i,
     input  logic        rst_i,
