@@ -236,7 +236,7 @@ def encode_1bit_png(raw: bytes, width: int, height: int, cursor_xy: tuple[int, i
     return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IDAT", idat) + chunk(b"IEND", b"")
 
 
-def parse_line(line: str) -> tuple[str, dict[str, Any]]:
+def parse_line(line: str, *, allow_snap_path: bool = True) -> tuple[str, dict[str, Any]]:
     parts = line.split(None, 1)
     verb = parts[0].lower()
     rest = parts[1].strip() if len(parts) > 1 else ""
@@ -341,6 +341,8 @@ def parse_line(line: str) -> tuple[str, dict[str, Any]]:
         return ("perf", {})
 
     if verb == "snap":
+        if rest and not allow_snap_path:
+            raise ValueError("snap: destination paths are disabled in MCP mode; use bare `snap`")
         if len(toks) > 1:
             raise ValueError("snap: expected optional PATH")
         return ("snap", {"path": unquote(rest) if rest else None})
@@ -348,7 +350,9 @@ def parse_line(line: str) -> tuple[str, dict[str, Any]]:
     raise ValueError(f"unknown command {verb!r}")
 
 
-def parse_script(script: str) -> tuple[list[tuple[int, str, dict[str, Any]]], list[str]]:
+def parse_script(
+    script: str, *, allow_snap_path: bool = True
+) -> tuple[list[tuple[int, str, dict[str, Any]]], list[str]]:
     parsed: list[tuple[int, str, dict[str, Any]]] = []
     errors: list[str] = []
     for lineno, raw in enumerate(script.splitlines(), 1):
@@ -356,7 +360,7 @@ def parse_script(script: str) -> tuple[list[tuple[int, str, dict[str, Any]]], li
         if not line or line.startswith("#"):
             continue
         try:
-            op, args = parse_line(line)
+            op, args = parse_line(line, allow_snap_path=allow_snap_path)
             parsed.append((lineno, op, args))
         except ValueError as e:
             errors.append(f"line {lineno}: error {e}")
@@ -521,8 +525,10 @@ class SerialLink:
             rem -= chunk
 
 
-def execute_local(script: str, device: str) -> tuple[bool, list[str], list[bytes]]:
-    parsed, errors = parse_script(script)
+def execute_local(
+    script: str, device: str, *, allow_snap_path: bool = True
+) -> tuple[bool, list[str], list[bytes]]:
+    parsed, errors = parse_script(script, allow_snap_path=allow_snap_path)
     if errors:
         return True, ["nothing was executed:"] + errors, []
     if not parsed:
@@ -662,10 +668,12 @@ def execute_local(script: str, device: str) -> tuple[bool, list[str], list[bytes
     return failed, replies, images
 
 
-def execute_script(script: str, device: str, ssh_host: str | None) -> tuple[bool, list[str], list[bytes]]:
+def execute_script(
+    script: str, device: str, ssh_host: str | None, *, allow_snap_path: bool = True
+) -> tuple[bool, list[str], list[bytes]]:
     if not ssh_host:
-        return execute_local(script, device)
-    parsed, errors = parse_script(script)
+        return execute_local(script, device, allow_snap_path=allow_snap_path)
+    parsed, errors = parse_script(script, allow_snap_path=allow_snap_path)
     if errors:
         return True, ["nothing was executed:"] + errors, []
     if not parsed:
@@ -744,7 +752,7 @@ TOOL_SPEC = {
         "  scancode N [MS]         raw Smalltalk keycode 0..255 (decimal or 0x hex)\n\n"
         "Timing & Status:\n"
         "  sleep DURATION          e.g. `sleep 500ms` or `sleep 1.5`\n"
-        "  snap [PATH]             capture 640x480 PNG screenshot over UART (inline image or write to PATH)\n"
+        "  snap                    capture 640x480 PNG screenshot over UART (returned inline as PNG image)\n"
         "  status                  live PL status, served page count, and cursor position"
     ),
     "inputSchema": {
@@ -812,7 +820,9 @@ def serve_mcp(host: str, port: int, device: str, ssh_host: str | None) -> None:
                     call_res = {"content": [{"type": "text", "text": "missing required string argument `commands`"}], "isError": True}
                 else:
                     with lock:
-                        failed, lines, imgs = execute_script(script, device, ssh_host)
+                        failed, lines, imgs = execute_script(
+                            script, device, ssh_host, allow_snap_path=False
+                        )
                     content: list[dict[str, Any]] = [{"type": "text", "text": "\n".join(lines)}]
                     for png in imgs:
                         content.append({
