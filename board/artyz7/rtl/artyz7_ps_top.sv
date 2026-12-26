@@ -195,6 +195,7 @@ module artyz7_ps_top #(
     logic [31:0] fb_data;
     logic        fb_busy;
     logic [10:0] cursor_x, cursor_y, visible_width, visible_height;
+    logic [5:0]  visible_stride;
 
     ps_bridge bridge (
         .clk_i(clk_cpu), .rst_i(rst_bridge),
@@ -233,7 +234,8 @@ module artyz7_ps_top #(
         .mouse_button_o(mouse_btn),
         .fb_addr_o(fb_addr), .fb_data_i(fb_data), .fb_busy_i(fb_busy),
         .cursor_x_i(cursor_x), .cursor_y_i(cursor_y),
-        .visible_width_i(visible_width), .visible_height_i(visible_height)
+        .visible_width_i(visible_width), .visible_height_i(visible_height),
+        .visible_stride_i(visible_stride)
     );
 
     // ---------------------------------------------------------------------
@@ -483,6 +485,7 @@ module artyz7_ps_top #(
         .result_o(display_result), .error_o(display_error),
         .fb_addr_i(fb_addr), .fb_data_o(fb_data), .fb_busy_o(fb_busy),
         .visible_width_o(visible_width), .visible_height_o(visible_height),
+        .visible_stride_o(visible_stride),
         .video_clk_i(clk_pix), .x_i(x), .y_i(y),
         .visible_o(frame_visible), .inside_o(frame_inside), .rgb_o(frame_rgb)
     );

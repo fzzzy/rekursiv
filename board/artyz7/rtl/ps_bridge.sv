@@ -133,7 +133,8 @@ module ps_bridge (
     input  logic [10:0] cursor_x_i,
     input  logic [10:0] cursor_y_i,
     input  logic [10:0] visible_width_i,
-    input  logic [10:0] visible_height_i
+    input  logic [10:0] visible_height_i,
+    input  logic [5:0]  visible_stride_i
 );
     // ---------------------------------------------------------------------
     // Single-beat AXI3 write & read handlers
@@ -239,7 +240,7 @@ module ps_bridge (
             10'h01A: rd_val = {18'd0, fb_addr_q};
             10'h01B: rd_val = fb_data_i;
             10'h01C: rd_val = {5'd0, cursor_y_i, 5'd0, cursor_x_i};
-            10'h01D: rd_val = {frame_visible_i, 9'd0, visible_height_i, visible_width_i};
+            10'h01D: rd_val = {frame_visible_i, 3'd0, visible_stride_i, visible_height_i, visible_width_i};
             // 0x080..0x0A8: mailbox request
             10'h020: rd_val = {30'd0, mb_rsp_valid, mb_req_valid};
             10'h021: rd_val = {28'd0, mb_op};

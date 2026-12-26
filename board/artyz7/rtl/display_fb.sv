@@ -21,6 +21,7 @@ module display_fb #(
     output logic        fb_busy_o,
     output logic [10:0] visible_width_o,
     output logic [10:0] visible_height_o,
+    output logic [5:0]  visible_stride_o,
 
     input  logic        video_clk_i,
     input  logic [9:0]  x_i,
@@ -44,6 +45,7 @@ module display_fb #(
 
     assign visible_width_o  = visible_width;
     assign visible_height_o = visible_height;
+    assign visible_stride_o = visible_stride;
 
     wire [5:0]  least_stride = 6'((width + 11'd31) >> 5);
     wire        geometry_ok = width != 0 && width <= 11'(MAX_WIDTH) && height != 0 &&

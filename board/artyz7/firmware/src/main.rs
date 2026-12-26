@@ -338,7 +338,9 @@ impl HostState {
         let visible = (info >> 31) != 0;
         let w = (info & 0x7FF) as usize;
         let h = ((info >> 11) & 0x7FF) as usize;
-        if !visible || w == 0 || h == 0 || w > 640 || h > 480 {
+        let visible_stride = ((info >> 22) & 0x3F) as usize;
+        let packed_stride = (w + 31) / 32;
+        if !visible || w == 0 || h == 0 || w > 640 || h > 480 || visible_stride < packed_stride || visible_stride > 20 {
             uart_puts("ERR no visible frame\n");
             return;
         }
@@ -346,27 +348,33 @@ impl HostState {
         let cx = cxy & 0x7FF;
         let cy = (cxy >> 16) & 0x7FF;
 
-        let stride_words = (w + 31) / 32;
-        let total_words = h * stride_words;
+        let total_words = h * packed_stride;
         let total_bytes = total_words * 4;
 
         // Scratch buffers in DDR3 (0x0300_0000 raw, 0x0302_0000 PackBits RLE)
         let raw_buf = 0x0300_0000 as *mut u8;
         let rle_buf = 0x0302_0000 as *mut u8;
 
-        // 1. Read framebuffer words from BRAM (fast: 9600 reads ~ 1 ms)
-        reg_write(PL_BASE + 0x68, 0);
-        for i in 0..total_words {
-            if (i & 0x3F) == 0 {
+        // 1. Read framebuffer row-by-row using the published visible_stride so
+        //    padded rows (visible_stride > ceil(w / 32)) are unpacked cleanly.
+        let mut dst_word = 0usize;
+        for y in 0..h {
+            if (y & 0x3) == 0 {
                 self.poll_store();
             }
-            let word = reg_read(PL_BASE + 0x6C);
-            // Big-endian bytes so MSB of byte 0 is pixel 0
-            unsafe {
-                raw_buf.add(i * 4 + 0).write((word >> 24) as u8);
-                raw_buf.add(i * 4 + 1).write((word >> 16) as u8);
-                raw_buf.add(i * 4 + 2).write((word >> 8) as u8);
-                raw_buf.add(i * 4 + 3).write(word as u8);
+            if visible_stride != packed_stride || y == 0 {
+                reg_write(PL_BASE + 0x68, (y * visible_stride) as u32);
+            }
+            for _ in 0..packed_stride {
+                let word = reg_read(PL_BASE + 0x6C);
+                // Big-endian bytes so MSB of byte 0 is pixel 0
+                unsafe {
+                    raw_buf.add(dst_word * 4 + 0).write((word >> 24) as u8);
+                    raw_buf.add(dst_word * 4 + 1).write((word >> 16) as u8);
+                    raw_buf.add(dst_word * 4 + 2).write((word >> 8) as u8);
+                    raw_buf.add(dst_word * 4 + 3).write(word as u8);
+                }
+                dst_word += 1;
             }
         }
 
