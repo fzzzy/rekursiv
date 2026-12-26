@@ -643,8 +643,8 @@ module artyz7_ps_top #(
     always_ff @(posedge clk_pix) begin
         r_q  <= r; g_q <= g; b_q <= b;
         de_q <= active;
-        hs_q <= (x_d >= H_ACTIVE + H_FRONT) && (x_d < H_ACTIVE + H_FRONT + H_SYNC);
-        vs_q <= (y_d >= V_ACTIVE + V_FRONT) && (y_d < V_ACTIVE + V_FRONT + V_SYNC);
+        hs_q <= ~((x_d >= H_ACTIVE + H_FRONT) && (x_d < H_ACTIVE + H_FRONT + H_SYNC));
+        vs_q <= ~((y_d >= V_ACTIVE + V_FRONT) && (y_d < V_ACTIVE + V_FRONT + V_SYNC));
     end
 
     logic [9:0] tmds_b, tmds_g, tmds_r;

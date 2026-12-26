@@ -76,8 +76,8 @@ module artyz7_hdmi_test (
     end
 
     wire de    = (h_cnt < H_ACTIVE) && (v_cnt < V_ACTIVE);
-    wire hsync = (h_cnt >= H_ACTIVE + H_FRONT) && (h_cnt < H_ACTIVE + H_FRONT + H_SYNC);
-    wire vsync = (v_cnt >= V_ACTIVE + V_FRONT) && (v_cnt < V_ACTIVE + V_FRONT + V_SYNC);
+    wire hsync = ~((h_cnt >= H_ACTIVE + H_FRONT) && (h_cnt < H_ACTIVE + H_FRONT + H_SYNC));
+    wire vsync = ~((v_cnt >= V_ACTIVE + V_FRONT) && (v_cnt < V_ACTIVE + V_FRONT + V_SYNC));
 
     // 8 SMPTE-style color bars (80px each) + border + moving white square so we can see liveness
     // Hold BTN1 to switch to a 1-bit Smalltalk-style checkerboard pattern!
