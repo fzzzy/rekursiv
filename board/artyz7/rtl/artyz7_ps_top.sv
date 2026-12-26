@@ -392,7 +392,7 @@ module artyz7_ps_top #(
         .BASE_ADDR   (32'h0800_0000),
         .MEMORY_WORDS(MEMORY_WORDS)
     ) object_ram (
-        .clk_i(clk_cpu), .rst_i(rst_cpu),
+        .clk_i(clk_cpu), .rst_i(rst_bridge), .core_rst_i(rst_cpu),
         .mem_valid_i(mem_valid), .mem_ready_o(mem_ready), .mem_write_i(mem_write),
         .mem_addr_i(mem_addr), .mem_data_i(mem_data),
         .mem_rsp_valid_o(mem_rsp_valid), .mem_rsp_ready_i(mem_rsp_ready),

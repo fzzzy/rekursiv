@@ -9,6 +9,10 @@
 //     in-order to DDR3 over S_AXI_HP0 via a 16-entry write queue
 //   - Read misses wait for the write queue to drain before reading DDR3 so
 //     reads always observe prior writes in order
+//   - Reset split: `rst_i` resets the AXI3 HP0 interface on fabric/bridge reset,
+//     while `core_rst_i` soft-resets the cache and OBJEKT channel while keeping
+//     any in-flight HP0 AXI transaction alive so its response is drained and
+//     discarded cleanly instead of corrupting a post-reset miss.
 module axi_hp_object_memory #(
     parameter logic [31:0] BASE_ADDR    = 32'h0800_0000,
     parameter integer      MEMORY_WORDS = 8388608,
@@ -18,6 +22,7 @@ module axi_hp_object_memory #(
 )(
     input  logic        clk_i,
     input  logic        rst_i,
+    input  logic        core_rst_i,
 
     // OBJEKT memory channel
     input  logic        mem_valid_i,
@@ -101,7 +106,7 @@ module axi_hp_object_memory #(
     wire  [62:0]           queue_front = queue[queue_head];
 
     // ---------------------------------------------------------------------
-    // Backend AXI3 HP0 single-transfer engine
+    // Backend AXI3 HP0 single-transfer engine (survives core_rst_i to drain)
     // ---------------------------------------------------------------------
     typedef enum logic [2:0] {
         AXI_IDLE,
@@ -118,6 +123,10 @@ module axi_hp_object_memory #(
     logic [39:0] axi_rdata_q;
     logic        axi_rerr_q;
     logic        axi_rd_done;
+    // Set if core_rst_i asserted while an AXI transaction was already in flight,
+    // so the delayed reply is drained from HP0 and discarded rather than handed
+    // to a post-reset miss.
+    logic        axi_discard;
 
     // Constant AXI3 single-beat 64-bit transfer properties
     assign m_axi_awid    = 6'd0;
@@ -169,18 +178,19 @@ module axi_hp_object_memory #(
     logic [22:0]           request_addr;
     logic [39:0]           held_data;
 
+    wire soft_rst   = rst_i || core_rst_i;
     wire in_range   = ({8'd0, mem_addr_i} < 32'(MEMORY_WORDS)) && !mem_addr_i[23];
-    wire mem_accept = mem_valid_i && mem_ready_o;
+    wire mem_accept = !soft_rst && mem_valid_i && mem_ready_o;
     wire hit        = cache_q[ENTRY_BITS-1] &&
                       (cache_q[ENTRY_BITS-2:40] == request_addr[22:CACHE_BITS]);
     wire fast_hit   = FAST_HITS && (state == LOOKUP) && hit;
 
-    assign mem_ready_o     = (state == IDLE) && !(mem_write_i && in_range && queue_full);
-    assign mem_rsp_valid_o = (state == DONE) || fast_hit;
+    assign mem_ready_o     = !soft_rst && (state == IDLE) && !(mem_write_i && in_range && queue_full);
+    assign mem_rsp_valid_o = !soft_rst && ((state == DONE) || fast_hit);
     assign mem_rsp_data_o  = fast_hit ? cache_q[39:0] : held_data;
 
-    wire start_axi_write = (axi_state == AXI_IDLE) && !queue_empty;
-    wire start_axi_read  = (axi_state == AXI_IDLE) && queue_empty && (state == MISS) && !axi_rd_done;
+    wire start_axi_write = !soft_rst && (axi_state == AXI_IDLE) && !queue_empty;
+    wire start_axi_read  = !soft_rst && (axi_state == AXI_IDLE) && queue_empty && (state == MISS) && !axi_rd_done;
 
     always_comb begin
         cache_we = 1'b0;
@@ -204,38 +214,27 @@ module axi_hp_object_memory #(
             queue[queue_tail] <= {mem_addr_i[22:0], mem_data_i};
     end
 
+    // AXI3 HP0 backend FSM: only reset on rst_i so in-flight transactions
+    // complete legally and drain across core_rst_i.
     always_ff @(posedge clk_i) begin
         if (rst_i) begin
-            state           <= CLEAR;
-            clear_index     <= '0;
-            request_addr    <= '0;
-            held_data       <= '0;
-            mem_rsp_error_o <= 1'b0;
-            queue_head      <= '0;
-            queue_tail      <= '0;
-            queue_count     <= '0;
-            axi_state       <= AXI_IDLE;
-            axi_addr_q      <= '0;
-            axi_wdata_q     <= '0;
-            aw_done         <= 1'b0;
-            w_done          <= 1'b0;
-            axi_rdata_q     <= '0;
-            axi_rerr_q      <= 1'b0;
-            axi_rd_done     <= 1'b0;
-        end else begin
-            // Write queue pointers & occupancy
-            if (mem_accept && mem_write_i && in_range)
-                queue_tail <= queue_tail + 1'b1;
-            if (start_axi_write)
-                queue_head <= queue_head + 1'b1;
-            queue_count <= queue_count
-                + (QUEUE_BITS+1)'(mem_accept && mem_write_i && in_range)
-                - (QUEUE_BITS+1)'(start_axi_write);
-
-            // AXI3 HP0 backend FSM
+            axi_state   <= AXI_IDLE;
+            axi_addr_q  <= '0;
+            axi_wdata_q <= '0;
+            aw_done     <= 1'b0;
+            w_done      <= 1'b0;
+            axi_rdata_q <= '0;
+            axi_rerr_q  <= 1'b0;
             axi_rd_done <= 1'b0;
+            axi_discard <= 1'b0;
+        end else begin
+            axi_rd_done <= 1'b0;
+            if (core_rst_i && axi_state != AXI_IDLE)
+                axi_discard <= 1'b1;
+
             unique case (axi_state)
                 AXI_IDLE: begin
+                    axi_discard <= 1'b0;
                     if (start_axi_write) begin
                         axi_addr_q  <= BASE_ADDR + {6'd0, queue_front[62:40], 3'b000};
                         axi_wdata_q <= {24'd0, queue_front[39:0]};
@@ -256,21 +255,53 @@ module axi_hp_object_memory #(
                     if (next_aw && next_w) axi_state <= AXI_WRESP;
                 end
                 AXI_WRESP: begin
-                    if (m_axi_bvalid) axi_state <= AXI_IDLE;
+                    if (m_axi_bvalid) begin
+                        axi_discard <= 1'b0;
+                        axi_state   <= AXI_IDLE;
+                    end
                 end
                 AXI_RREQ: begin
                     if (m_axi_arvalid && m_axi_arready) axi_state <= AXI_RRESP;
                 end
                 AXI_RRESP: begin
                     if (m_axi_rvalid) begin
-                        axi_rdata_q <= m_axi_rdata[39:0];
-                        axi_rerr_q  <= (m_axi_rresp != 2'b00);
-                        axi_rd_done <= 1'b1;
+                        if (!axi_discard && !core_rst_i) begin
+                            axi_rdata_q <= m_axi_rdata[39:0];
+                            axi_rerr_q  <= (m_axi_rresp != 2'b00);
+                            axi_rd_done <= 1'b1;
+                        end
+                        axi_discard <= 1'b0;
                         axi_state   <= AXI_IDLE;
                     end
                 end
-                default: axi_state <= AXI_IDLE;
+                default: begin
+                    axi_discard <= 1'b0;
+                    axi_state   <= AXI_IDLE;
+                end
             endcase
+        end
+    end
+
+    // Frontend cache & write-queue FSM: reset on either rst_i or core_rst_i.
+    always_ff @(posedge clk_i) begin
+        if (soft_rst) begin
+            state           <= CLEAR;
+            clear_index     <= '0;
+            request_addr    <= '0;
+            held_data       <= '0;
+            mem_rsp_error_o <= 1'b0;
+            queue_head      <= '0;
+            queue_tail      <= '0;
+            queue_count     <= '0;
+        end else begin
+            // Write queue pointers & occupancy
+            if (mem_accept && mem_write_i && in_range)
+                queue_tail <= queue_tail + 1'b1;
+            if (start_axi_write)
+                queue_head <= queue_head + 1'b1;
+            queue_count <= queue_count
+                + (QUEUE_BITS+1)'(mem_accept && mem_write_i && in_range)
+                - (QUEUE_BITS+1)'(start_axi_write);
 
             // Frontend cache FSM
             unique case (state)
