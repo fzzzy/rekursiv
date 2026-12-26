@@ -663,6 +663,8 @@ pub extern "C" fn main() -> ! {
         // BTN0 latched a reboot request in ps_bridge (bit 6): cleanly reset and replay boot stream
         if (pl_status() & (1 << 6)) != 0 {
             uart_puts("BTN0 reboot requested; replaying boot stream...\r\n");
+            line_len = 0;
+            while uart_try_getc().is_some() {}
             boot_machine(&mut state);
             continue;
         }

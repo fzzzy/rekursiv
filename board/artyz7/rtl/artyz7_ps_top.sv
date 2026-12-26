@@ -81,19 +81,32 @@ module artyz7_ps_top #(
     BUFG bufg_pix (.I(clk_pix_raw), .O(clk_pix));
     BUFG bufg_cpu (.I(clk_cpu_raw), .O(clk_cpu));
 
-    logic [7:0] rst_shift = 8'hff;
-    logic [3:0] btn_s1, btn_s2, btn_q;
+    logic [7:0]  rst_shift = 8'hff;
+    logic [3:0]  btn_s1, btn_s2, btn_q;
+    logic [17:0] btn0_db_cnt;
+    logic        btn0_debounced;
     always_ff @(posedge clk_cpu or negedge locked) begin
         if (!locked) begin
-            rst_shift <= 8'hff;
-            btn_s1    <= '0;
-            btn_s2    <= '0;
-            btn_q     <= '0;
+            rst_shift      <= 8'hff;
+            btn_s1         <= '0;
+            btn_s2         <= '0;
+            btn_q          <= '0;
+            btn0_db_cnt    <= '0;
+            btn0_debounced <= 1'b0;
         end else begin
             btn_s1    <= btn_i;
             btn_s2    <= btn_s1;
             btn_q     <= btn_s2;
             rst_shift <= {rst_shift[6:0], 1'b0};
+            // Require ~10.4 ms (2^18 cycles @ 25.2 MHz) stable state on BTN0
+            if (btn_s2[0] == btn0_debounced) begin
+                btn0_db_cnt <= '0;
+            end else if (&btn0_db_cnt) begin
+                btn0_debounced <= btn_s2[0];
+                btn0_db_cnt    <= '0;
+            end else begin
+                btn0_db_cnt <= btn0_db_cnt + 18'd1;
+            end
         end
     end
 
@@ -216,7 +229,7 @@ module artyz7_ps_top #(
         .boot_record_o(record), .boot_valid_o(boot_valid), .boot_ready_i(boot_ready),
         .start_o(start_request),
         .halted_i(halted), .booted_i(booted), .service_i(service),
-        .frame_visible_i(frame_visible), .reboot_req_i(btn_s2[0]), .fault_i(fault), .pc_i(pc),
+        .frame_visible_i(frame_visible), .reboot_req_i(btn0_debounced), .fault_i(fault), .pc_i(pc),
         .build_i(build), .io_refused_i(io_refused),
         .debug_i(debug), .perf_i(perf_rows), .host_display_o(host_rows),
 
